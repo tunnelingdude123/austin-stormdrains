@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """
-Pull the City of Austin drainage lines that are not pipes: open channels, bar
-ditches and linear drains. Also saves the City's code lists, which the map data
-uses for its labels.
+Pull the City of Austin drainage features that are not pipes: open channels, bar
+ditches, linear drains and street inlets. Also saves the City's code lists,
+which the map data uses for its labels.
 
 Outputs (in this folder):
   _raw_open_channels.json.gz
   _raw_bar_ditches.json.gz
   _raw_linear_drains.json.gz
+  _raw_curb_inlets.json.gz, _raw_grate_inlets.json.gz
+  _raw_combo_inlets.json.gz, _raw_bridge_inlets.json.gz
   drainage_domains.json
-  metadata_open_drainage.json
+  metadata_other_drainage.json
 
 Requires: Python 3.9+
 """
@@ -31,6 +33,10 @@ LAYERS = [
     ("Open Channel", "OpenChannel", "_raw_open_channels.json.gz"),
     ("Bar Ditch", "BarDitch", "_raw_bar_ditches.json.gz"),
     ("Linear Drain", "LinearDrain", "_raw_linear_drains.json.gz"),
+    ("Curb Inlet", "CurbInlet", "_raw_curb_inlets.json.gz"),
+    ("Grate Inlet", "GrateInlet", "_raw_grate_inlets.json.gz"),
+    ("Combo Inlet", "ComboInlet", "_raw_combo_inlets.json.gz"),
+    ("Bridge Inlet", "BridgeInlet", "_raw_bridge_inlets.json.gz"),
 ]
 
 
@@ -73,7 +79,7 @@ def main() -> None:
         "pulled_at_local": now.astimezone(LOCAL_TZ).strftime("%Y-%m-%d %I:%M:%S %p %Z"),
         "layers": results,
     }
-    (ROOT / "metadata_open_drainage.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    (ROOT / "metadata_other_drainage.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

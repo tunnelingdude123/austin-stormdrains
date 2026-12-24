@@ -58,6 +58,12 @@ CSV_FIELDS = [
 ]
 
 
+INLET_FIELDS = [
+    "DRAINAGE_ID", "KIND", "STATUS", "INLET_TYPE", "YEAR_BUILT", "OWNERSHIP",
+    "MAINTENANCE", "WATERSHED", "MATERIAL", "DEPTH_TO_BOTTOM", "COMMENTS", "LON", "LAT",
+]
+
+
 def load_features(path: Path) -> list[dict]:
     with gzip.open(path, "rt", encoding="utf-8") as f:
         payload = json.load(f)
@@ -81,6 +87,18 @@ def calendar_date(ms) -> str | None:
     if ms is None:
         return None
     return (EPOCH + timedelta(milliseconds=ms)).strftime("%Y-%m-%d")
+
+
+def normalize_inlet(feature: dict, labels: Labels, kind: str) -> dict:
+    p = feature["properties"]
+    lon, lat = feature["geometry"]["coordinates"][:2]
+    row = {field: _text(p.get(field)) for field in INLET_FIELDS}
+    for field in ("STATUS", "INLET_TYPE", "OWNERSHIP", "MAINTENANCE", "WATERSHED", "MATERIAL"):
+        row[field] = labels.get(field, p.get(field))
+    # The City writes -1 for a depth that nobody measured.
+    depth = p.get("DEPTH_TO_BOTTOM")
+    row.update(KIND=kind, DEPTH_TO_BOTTOM=depth if depth and depth > 0 else None, LON=round(lon, 7), LAT=round(lat, 7))
+    return row
 
 
 class Labels:

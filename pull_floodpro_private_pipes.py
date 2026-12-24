@@ -251,6 +251,10 @@ TRANSLATE_FIELDS = {
 }
 
 
+# Labels missing from the City's code lists (see drainage_common.EXTRA_LABELS).
+EXTRA_LABELS = {("WATERSHED", "LBL"): "Lady Bird Lake", ("LOCATION_SOURCE", "TXDOT"): "TxDOT"}
+
+
 def friendly_value(field: str, value, domains: dict[str, dict[str, str]]):
     if value is None:
         return None
@@ -263,7 +267,7 @@ def friendly_value(field: str, value, domains: dict[str, dict[str, str]]):
     if field in TRANSLATE_FIELDS:
         if field == "ENABLED":
             return {1: "Yes", 0: "No"}.get(value, value)
-        return domains.get(field, {}).get(str(value), value)
+        return domains.get(field, {}).get(str(value), EXTRA_LABELS.get((field, value), value))
     return value
 
 

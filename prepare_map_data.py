@@ -9,10 +9,11 @@ Turn the cached City downloads into the two datasets behind the maps.
 
 Reads the _raw_*.json.gz caches and drainage_domains.json. For each dataset it
 writes a CSV (attributes), a GeoJSON (geometry, not kept in git because of its
-size) and a metadata file. Then run build/build_explorer.py for the pages.
+size) and a metadata file. Street inlets go to Austin_Drainage_Inlets.csv, which
+both maps use. Then run build/build_explorer.py for the pages.
 
 Usage:
-    python prepare_map_data.py [floodpro|arcgis]     (default: both)
+    python prepare_map_data.py [floodpro|arcgis|inlets]     (default: all)
 """
 
 from __future__ import annotations
@@ -23,12 +24,21 @@ import sys
 from collections import Counter
 from datetime import datetime
 
-from drainage_common import CSV_FIELDS, LOCAL_TZ, ROOT, Labels, load_features, normalize
+from drainage_common import (
+    CSV_FIELDS, INLET_FIELDS, LOCAL_TZ, ROOT, Labels, load_features, normalize, normalize_inlet,
+)
 
 OPEN_DRAINAGE = [
     ("_raw_open_channels.json.gz", "Open Channel"),
     ("_raw_bar_ditches.json.gz", "Bar Ditch"),
     ("_raw_linear_drains.json.gz", "Linear Drain"),
+]
+
+INLETS = [
+    ("_raw_curb_inlets.json.gz", "Curb inlet"),
+    ("_raw_grate_inlets.json.gz", "Grate inlet"),
+    ("_raw_combo_inlets.json.gz", "Combo inlet"),
+    ("_raw_bridge_inlets.json.gz", "Bridge inlet"),
 ]
 
 DATASETS = {
@@ -51,6 +61,26 @@ DATASETS = {
         "service_url": "https://services.arcgis.com/0L95CJ0VTaxqcmED/arcgis/rest/services/UTILITIESCOMMUNICATION_DrainagePipe/FeatureServer",
     },
 }
+
+
+def check_labels(labels: Labels) -> None:
+    if labels.unknown:
+        raise ValueError(f"Codes with no label (add them to EXTRA_LABELS in drainage_common.py): {labels.unknown}")
+
+
+def prepare_inlets() -> None:
+    labels = Labels()
+    rows = [
+        normalize_inlet(feature, labels, kind)
+        for filename, kind in INLETS
+        for feature in load_features(ROOT / filename)
+    ]
+    check_labels(labels)
+    with (ROOT / "Austin_Drainage_Inlets.csv").open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=INLET_FIELDS, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+    print(f"  inlets: {len(rows):,}, {dict(Counter(row['STATUS'] for row in rows).most_common())}")
 
 
 def prepare(key: str) -> None:
@@ -76,8 +106,7 @@ def prepare(key: str) -> None:
             added += 1
         print(f"  {filename}: {added:,} segments")
 
-    if labels.unknown:
-        raise ValueError(f"Codes with no label (add them to EXTRA_LABELS in drainage_common.py): {labels.unknown}")
+    check_labels(labels)
 
     # Leave out columns that the City has never filled in.
     fields = [f for f in CSV_FIELDS if any(row[f] is not None for row in rows)]
@@ -109,7 +138,7 @@ def prepare(key: str) -> None:
     meta = {
         "source_page": cfg["source_page"],
         "service_url": cfg["service_url"],
-        "open_drainage_source": "metadata_open_drainage.json",
+        "other_drainage_source": "metadata_other_drainage.json",
         "feature_count": len(rows),
         "by_type": dict(Counter(row["SUBTYPE"] for row in rows).most_common()),
         "by_status": dict(Counter(row["STATUS"] for row in rows).most_common()),
@@ -126,13 +155,16 @@ def prepare(key: str) -> None:
 
 
 def main() -> int:
-    keys = sys.argv[1:] or list(DATASETS)
+    keys = sys.argv[1:] or [*DATASETS, "inlets"]
     for key in keys:
-        if key not in DATASETS:
-            print(f"Unknown dataset: {key}. Choose from: {', '.join(DATASETS)}")
+        if key != "inlets" and key not in DATASETS:
+            print(f"Unknown dataset: {key}. Choose from: {', '.join(DATASETS)}, inlets")
             return 1
         print(f"Preparing {key} ...")
-        prepare(key)
+        if key == "inlets":
+            prepare_inlets()
+        else:
+            prepare(key)
     return 0
 
 

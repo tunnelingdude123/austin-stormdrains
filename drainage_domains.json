@@ -528,6 +528,8 @@
   "BRICK": "Brick",
   "BRICK_CONC": "Brick/Concrete",
   "CONCRETE": "Concrete",
+  "STEEL": "Steel",
+  "GALVIRON": "Galvanized Iron",
   "GRASS": "Grass Lined",
   "UNLINED": "Unlined",
   "GABION": "Gabion",
@@ -537,7 +539,6 @@
   "INSITU": "Insituform",
   "PVC": "PVC",
   "RCP": "Reinforced Concrete Pipe (RCP)",
-  "STEEL": "Steel",
   "TILE": "Tile",
   "TIN": "Tin",
   "CGMP": "Corrugated Galvanized Metal Pipe (CGMP)",
@@ -989,5 +990,89 @@
   "80": "80%",
   "90": "90%",
   "-1": "Unmeasurable"
+ },
+ "ELEV_SOURCE": {
+  "GPS": "1-GPS",
+  "SURVEY": "1-Survey",
+  "ASBLTEL": "2-As-built Plan",
+  "APPLANEL": "3-Approved Plan",
+  "CROSS_SEC": "3-Cross Section",
+  "DTM": "3-Digital Terrain Model",
+  "SSM": "3-Stormsewer Section Map (SSM)",
+  "ESM": "4-Engineering Section Map (ESM)",
+  "PLANNOEL": "4-Plan - No Elevation Info",
+  "LEGACY": "5-Legacy Data",
+  "SUPP_INFO": "5-Supplemental Information",
+  "ESTIMATED": "6-Estimated",
+  "NO_SOURCE": "7-No source",
+  "FLD_INVSTG": "2-Field Investigation",
+  "DEM": "3-Digital Elevation Model"
+ },
+ "GPS_SOURCE": {
+  "FIELD": "Field Crew",
+  "DIG02": "DIG 2002",
+  "DIG06": "DIG 2006",
+  "DIG07": "DIG 2007",
+  "DIG08": "DIG 2008",
+  "DIG09": "DIG 2009",
+  "NOGPS": "No GPS",
+  "DIG10": "DIG 2010",
+  "DIG11": "DIG 2011",
+  "DIG12": "DIG 2012",
+  "RPLS": "RPLS Survey",
+  "NON-RPLS": "Non-RPLS Survey"
+ },
+ "AT_GRADE": {
+  "T": "True",
+  "F": "False",
+  "N": "No Data"
+ },
+ "DEPRESSED": {
+  "T": "True",
+  "F": "False",
+  "N": "No Data"
+ },
+ "INLET_LOC": {
+  "NODATA": "No Data",
+  "SAG": "In Sag",
+  "GRADE": "On Grade"
+ },
+ "MANHOLE": {
+  "PRESENT": "Present",
+  "NOTPRESENT": "Not Present",
+  "COVERED": "Covered",
+  "NODATA": "No Data"
+ },
+ "INLET_TYPE": {
+  "NODATA": "No Data",
+  "S1": "S1 Curb Inlet in Sump",
+  "S1R": "S1R Recessed Curb Inlet in Sump",
+  "S4": "S4 Open Area Inlet without Grate in Sump",
+  "G1": "G1 Curb Inlet on Grade",
+  "G1R": "G1R Recessed Curb Inlet on Grade",
+  "S3": "S3 Combination Inlet in Sump",
+  "S3R": "S3R Recessed Combination Inlet in Sump",
+  "G3": "G3 Combination Inlet on Grade",
+  "G3R": "G3R Recessed Combination Inlet on Grade",
+  "OTHER": "Other",
+  "S2": "S2 Grate Inlet in Sump",
+  "G2": "G2 Grate Inlet on Grade",
+  "SD": "SD Slot Drain"
+ },
+ "CATCH_BASKET": {
+  "0": "No Inlet WQ Device",
+  "1": "Basket",
+  "2": "Inlet Filter Tray",
+  "3": "Front Screen",
+  "4": "Net",
+  "5": "Filterra",
+  "6": "Storm Trooper",
+  "7": "Stormceptor",
+  "C": "Needs to be Field Checked"
+ },
+ "OUTFALL": {
+  "T": "True",
+  "F": "False",
+  "N": "No Data"
  }
 }
