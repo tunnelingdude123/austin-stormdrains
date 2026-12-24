@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Austin Private Drainage Pipes · Explorer</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<title>{{TITLE}} · Explorer</title>
+<link rel="preconnect" href="https://server.arcgisonline.com">
+<style>{{LEAFLET_CSS}}</style>
 <style>
   :root {
     --bg: #eef2f7;
@@ -102,7 +103,7 @@
     font-size: 12px; cursor: pointer; padding: 3px 2px;
   }
   .link-btn:hover { color: var(--accent-dark); text-decoration: underline; }
-  .sidebar-close { display: none; }
+  .icon-btn.sidebar-close { display: none; }
 
   .search-wrap { position: relative; padding: 0 16px 10px; }
   .search-wrap svg {
@@ -117,6 +118,10 @@
   }
   .search-wrap input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(15, 118, 110, .1); background: #fff; }
 
+  .point-toggles { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 0 16px 12px; }
+  .point-toggles .check { margin-top: 0; }
+  .point-toggles .hint { font-size: 10px; color: var(--muted-2); }
+  .point-dot { width: 9px; height: 9px; border-radius: 50%; }
   .quick-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 12px; }
   .quick-chip {
     border: 1px solid var(--border); background: #fff;
@@ -275,7 +280,8 @@
   }
   .map-card { position: relative; }
   #map { position: absolute; inset: 0; z-index: 0; background: #e5e7eb; }
-  .pipe-canvas { position: absolute; top: 0; left: 0; z-index: 450; pointer-events: none; }
+  .pipe-canvas { position: absolute; top: 0; left: 0; pointer-events: none; }
+  #map.over-segment { cursor: pointer; }
 
   .map-toolbar {
     position: absolute; z-index: 20;
@@ -344,7 +350,7 @@
 
   .map-detail {
     position: absolute; z-index: 25; left: 12px; bottom: 12px;
-    width: 366px; max-width: calc(100% - 24px); max-height: calc(100% - 80px);
+    width: 366px; max-width: calc(100% - 24px); max-height: calc(100% - 104px);
     overflow-y: auto;
     background: rgba(255, 255, 255, .985);
     border: 1px solid var(--border); border-radius: 12px;
@@ -440,6 +446,11 @@
   .page-btn:disabled { opacity: .38; cursor: default; }
   .page-info { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  @media (prefers-reduced-motion: reduce) {
+    * { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  }
+
   .toast {
     position: fixed; z-index: 4000; left: 50%; bottom: 24px;
     transform: translate(-50%, 12px);
@@ -490,6 +501,8 @@
     animation: spin .8s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
+  .loading-bar { width: 200px; height: 4px; border-radius: 2px; background: #dbe3ec; overflow: hidden; }
+  .loading-bar > div { height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform .15s linear; }
   .loading-text { font-size: 12.5px; color: var(--muted); }
   .loading-error { max-width: 520px; padding: 24px; text-align: center; font-size: 13px; }
   .loading-error b { display: block; margin-bottom: 8px; font-size: 15px; }
@@ -515,17 +528,19 @@
       width: min(90vw, 360px); flex: none;
       transform: translateX(-102%);
       transition: transform .25s ease;
-      box-shadow: 0 0 50px rgba(0, 0, 0, .28);
       border-right: 0;
     }
-    .sidebar.open { transform: none; }
-    .sidebar-close { display: inline-flex; }
+    .sidebar.open { transform: none; box-shadow: 0 0 50px rgba(0, 0, 0, .28); }
+    /* Phones zoom the whole page when a smaller input gets the focus. */
+    .search-wrap input, .ms-search input, .range-values input, .date-grid input { font-size: 16px; }
+    .leaflet-control-attribution { font-size: 9px; }
+    .icon-btn.sidebar-close { display: inline-flex; }
     .main { display: block; padding: 10px; }
     .map-card { height: 58vh; min-height: 380px; margin-bottom: 10px; }
     .table-card { height: 60vh; min-height: 340px; }
     .map-toolbar { left: 50px; right: 10px; top: 10px; }
     .map-status { display: none; }
-    .map-legend { width: 214px; right: 10px; bottom: 27px; }
+    .map-legend { width: 214px; right: 10px; bottom: 36px; }
     .legend-list { max-height: 160px; }
     .map-detail { width: calc(100% - 20px); left: 10px; bottom: 10px; max-height: 56%; }
     .table-toolbar { padding: 8px 10px; }
@@ -556,15 +571,27 @@
 <body>
 <div class="loading" id="loading">
   <div class="spinner"></div>
-  <div class="loading-text">Preparing 59,259 pipe segments…</div>
+  <div class="loading-text" id="loadingText">Loading {{COUNT}} segments…</div>
+  <div class="loading-bar"><div id="loadingFill"></div></div>
 </div>
+<script>
+  // The data sits in numbered parts further down the page. Count the parts that
+  // have arrived to show how far the download is.
+  (function follow() {
+    var share = document.getElementsByClassName('pipe-data').length / {{CHUNKS}};
+    var fill = document.getElementById('loadingFill');
+    if (!fill || document.readyState !== 'loading') return;
+    fill.style.transform = 'scaleX(' + share + ')';
+    setTimeout(follow, 100);
+  })();
+</script>
 
 <header class="app-header">
   <div class="brand">
-    <div class="brand-mark">AP</div>
+    <div class="brand-mark" aria-hidden="true">AD</div>
     <div class="brand-text">
-      <h1>Austin Private Drainage Pipes</h1>
-      <p>FloodPro layer 8 · interactive explorer</p>
+      <h1>{{TITLE}}</h1>
+      <p>{{SUBTITLE}}</p>
     </div>
   </div>
   <div class="header-stats">
@@ -574,8 +601,8 @@
   </div>
   <button class="header-mobile-btn" id="mobileFilters" type="button">Filters</button>
   <button class="header-link" id="aboutBtn" type="button">About</button>
-  <a class="source-link" href="https://maps.austintexas.gov/floodpro/" target="_blank" rel="noopener">Source ↗</a>
-  <a class="header-link" id="toggleSource" href="Austin_ArcGIS_Drainage_Pipes_Explorer.html" title="Switch to ArcGIS coverage">⇄ ArcGIS</a>
+  <a class="source-link" href="{{SOURCE_PAGE}}" target="_blank" rel="noopener">Source ↗</a>
+  <a class="header-link" id="toggleSource" href="{{OTHER_OUTPUT}}" title="Switch to {{OTHER_TITLE}}">⇄ {{OTHER_LABEL}}</a>
 </header>
 
 <div class="app-shell">
@@ -599,9 +626,15 @@
       <button class="quick-chip" data-quick="culvert" type="button">Culverts</button>
       <button class="quick-chip" data-quick="txdot" type="button">TxDOT</button>
     </div>
-    <div class="field-stack" style="padding: 0 16px 12px;">
-      <label class="check"><input type="checkbox" id="showHeaders" checked> Show headers</label>
-      <label class="check"><input type="checkbox" id="showManholes" checked> Show manholes</label>
+    <div class="point-toggles" id="pointToggles">
+      <label class="check"><input type="checkbox" id="showHeaders" checked><span class="point-dot" style="background:#dc2626"></span>Headers</label>
+      <label class="check"><input type="checkbox" id="showManholes" checked><span class="point-dot" style="background:#2563eb"></span>Manholes</label>
+      <label class="check"><input type="checkbox" id="showInlets" checked><span class="point-dot" style="background:#16a34a"></span>Inlets</label>
+      <label class="check"><input type="checkbox" id="showOtherInlets" checked><span class="point-dot" style="background:#d97706"></span>Inlets not in service</label>
+      <span class="hint" id="pointHint">zoom in to see</span>
+    </div>
+    <div class="point-toggles" id="serviceToggle">
+      <label class="check"><input type="checkbox" id="showOtherLines" checked>Drain lines not in service</label>
     </div>
     <div class="filter-scroll">
       <section class="filter-section">
@@ -633,6 +666,7 @@
           <div><label class="sub-label">Structure shape</label><div id="shapeFilter"></div></div>
           <div><label class="sub-label">Maintenance</label><div id="maintenanceFilter"></div></div>
           <div><label class="sub-label">Watershed</label><div id="watershedFilter"></div></div>
+          <div id="statusSection"><label class="sub-label">Status</label><div id="statusFilter"></div></div>
         </div>
       </section>
 
@@ -736,11 +770,11 @@
       <h2 id="aboutTitle">About this explorer</h2>
       <button class="icon-btn" id="aboutClose" type="button" aria-label="Close">&times;</button>
     </div>
-    <p>This page is a self-contained snapshot of the City of Austin <b>FloodPro</b> private drainage pipe layer (layer 8). The spreadsheet data, geometry and attributes are embedded directly in this HTML file.</p>
+    <p>This page is a self-contained snapshot of <b>{{TITLE}}</b>, published by the City of Austin through {{SOURCE_LABEL}}. The data is embedded in this HTML file, so only the background map needs an internet connection.</p>
     <div class="about-stats">
       <div><b id="aboutCount">—</b><span>segments</span></div>
-      <div><b id="aboutMiles">—</b><span>miles of pipe</span></div>
-      <div><b>1915–2025</b><span>year built</span></div>
+      <div><b id="aboutMiles">—</b><span>miles</span></div>
+      <div><b id="aboutYears">—</b><span>year built</span></div>
     </div>
     <h3>How to use it</h3>
     <ul>
@@ -748,29 +782,41 @@
       <li>Sort by any column, or use the sort control above the table.</li>
       <li>Click a line on the map or a row in the table to inspect a segment.</li>
       <li>“Fit filtered” zooms the map to the current result set; “Export CSV” downloads exactly the filtered rows.</li>
+      <li>The page address follows the map, so a copied link opens the same place and segment.</li>
     </ul>
     <h3>Notes</h3>
     <ul>
-      <li>Year built is the City's date-constructed field. About 10,350 segments have no year; width/height 0 values are treated as unknown.</li>
+      <li>Year built is the City's date-constructed field. <span id="aboutUnknown">—</span> segments have no year; width/height 0 values are treated as unknown.</li>
       <li>Length is the GIS line length (<code>SHAPE_LEN_ft</code>), not the often-blank City length attribute.</li>
-      <li>All records are <b>Active</b> and <b>Other</b> (private) ownership. Many attributes are blank or “No Data”.</li>
-      <li>Data pulled <span id="aboutPulled">—</span>. Coordinates are WGS84 / EPSG:4326. Basemaps © OpenStreetMap contributors and Esri.</li>
+      <li>Many attributes are blank or “No Data”.</li>
+      <li>Data pulled <span id="aboutPulled">—</span>. Coordinates are WGS84 / EPSG:4326. Basemaps © Esri.</li>
     </ul>
     <p class="modal-links">
-      <a href="https://maps.austintexas.gov/floodpro/" target="_blank" rel="noopener">FloodPro map ↗</a>
-      <a href="https://maps.austintexas.gov/arcgis/rest/services/FloodPro/Stormdrain_Infrastructure/MapServer/8" target="_blank" rel="noopener">ArcGIS layer 8 ↗</a>
+      <a href="{{SOURCE_PAGE}}" target="_blank" rel="noopener">{{SOURCE_LABEL}} page ↗</a>
+      <a href="{{SOURCE_URL}}" target="_blank" rel="noopener">Data service ↗</a>
     </p>
     <p class="modal-caveat">This inventory is published for reference and mapping. It is not a substitute for field survey, as-built records or utility locate requests. Call 811 before digging.</p>
   </div>
 </div>
 
-<script>/*__PIPE_DATA__*/</script>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+{{PIPE_DATA}}
+<script>{{LEAFLET_JS}}</script>
 <script>
-(function () {
+(async function () {
   'use strict';
-  /*__APP_JS__*/
-})();
+{{APP_JS}}
+})().catch((error) => {
+  console.error(error);
+  const box = document.createElement('div');
+  box.className = 'loading-error';
+  const title = document.createElement('b');
+  title.textContent = 'Could not open the map.';
+  const reason = document.createElement('p');
+  reason.textContent = error && error.message ? error.message : String(error);
+  box.append(title, reason);
+  const loading = document.getElementById('loading');
+  if (loading) loading.replaceChildren(box);
+});
 </script>
 </body>
 </html>

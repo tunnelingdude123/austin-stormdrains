@@ -50,8 +50,8 @@ function buildRange(key) {
   const container = document.getElementById(`${key}Range`);
   if (!container) return null;
 
-  const endMin = `${fmtNum(config.sliderMin, 0)}${config.suffix}`;
-  const endMax = `${fmtNum(config.sliderMax, 0)}${config.suffix}${config.hardMax > config.sliderMax ? '+' : ''}`;
+  const endMin = `${config.sliderMin}${config.suffix}`;
+  const endMax = `${config.sliderMax}${config.suffix}${config.hardMax > config.sliderMax ? '+' : ''}`;
 
   container.innerHTML = `
     <div class="range-values">
@@ -109,7 +109,7 @@ function buildRange(key) {
     numMin.value = low;
     numMax.value = high;
     sync();
-    scheduleApply(140);
+    scheduleApply();
   }
 
   function readSliders() {
@@ -127,7 +127,7 @@ function buildRange(key) {
     numMin.value = low;
     numMax.value = high;
     sync();
-    scheduleApply(100);
+    scheduleApply();
   }
 
   numMin.addEventListener('change', readNumbers);
@@ -262,7 +262,7 @@ function buildMultiSelect(config) {
       $all('input[type="checkbox"]', optionsWrap).forEach((checkbox) => { checkbox.checked = false; });
     }
     updateLabel();
-    scheduleApply(100);
+    scheduleApply();
   });
 
   panel.addEventListener('change', (event) => {
@@ -271,7 +271,7 @@ function buildMultiSelect(config) {
     if (checkbox.checked) state[config.key].add(checkbox.value);
     else state[config.key].delete(checkbox.value);
     updateLabel();
-    scheduleApply(100);
+    scheduleApply();
   });
 
   search.addEventListener('input', () => {
@@ -312,6 +312,7 @@ function syncUI() {
   if (widthUnknown) widthUnknown.checked = state.widthUnknown;
   const heightUnknown = $('#heightUnknown');
   if (heightUnknown) heightUnknown.checked = state.heightUnknown;
+  $('#showOtherLines').checked = [...state.statuses].some((status) => status !== 'Active');
   const commentsOnly = $('#commentsOnly');
   if (commentsOnly) commentsOnly.checked = state.commentsOnly;
 
@@ -414,6 +415,8 @@ function resetQuick(key) {
 
 function updateQuickChips() {
   $all('.quick-chip').forEach((chip) => {
+    if (chip.dataset.quick === 'culvert') chip.hidden = !DICT.subtype.includes('Culvert');
+    if (chip.dataset.quick === 'txdot') chip.hidden = !DICT.maintenance.includes('TxDOT');
     chip.classList.toggle('active', isQuickActive(chip.dataset.quick));
   });
 }
@@ -426,15 +429,12 @@ function updateStats() {
   let totalLength = 0;
   let minYear = Infinity;
   let maxYear = -Infinity;
-  let knownYears = 0;
-
-  for (const feature of filtered) {
-    if (feature.length != null) totalLength += feature.length;
-    if (feature.year != null) {
-      knownYears += 1;
-      if (feature.year < minYear) minYear = feature.year;
-      if (feature.year > maxYear) maxYear = feature.year;
-    }
+  for (const i of filtered) {
+    const length = COL.length[i];
+    const year = COL.year[i];
+    if (!Number.isNaN(length)) totalLength += length;
+    if (year < minYear) minYear = year;
+    if (year > maxYear) maxYear = year;
   }
 
   const average = filtered.length ? totalLength / filtered.length : 0;
@@ -442,7 +442,7 @@ function updateStats() {
   if (filtered.length) {
     parts.push(`<b>${fmtMiles(totalLength)}</b>`);
     parts.push(`avg <b>${fmtNum(average, 0)} ft</b>`);
-    if (knownYears) parts.push(`built <b>${minYear}–${maxYear}</b>`);
+    if (minYear <= maxYear) parts.push(`built <b>${minYear}–${maxYear}</b>`);
   }
   const summary = $('#resultSummary');
   if (summary) summary.innerHTML = parts.join(' · ');
@@ -484,7 +484,8 @@ function renderTable() {
   if (state.page > totalPages) state.page = totalPages;
   const start = (state.page - 1) * state.pageSize;
   const end = Math.min(start + state.pageSize, total);
-  const pageRows = filtered.slice(start, end);
+  const pageRows = Array.from(filtered.subarray(start, end), readFeature);
+  const { entries, codes } = currentColoring();
 
   if (!pageRows.length) {
     tbody.innerHTML = `
@@ -497,9 +498,9 @@ function renderTable() {
     `;
   } else {
     tbody.innerHTML = pageRows.map((feature) => {
-      const info = getColorInfo(feature);
+      const info = entries[codes[feature.index]];
       return `
-        <tr data-id="${feature.id}" class="${feature.id === state.selectedId ? 'selected' : ''}">
+        <tr data-index="${feature.index}" class="${feature.index === selected ? 'selected' : ''}">
           <td class="col-id"><span class="dot" style="background:${info.color}" title="${escapeHtml(info.label)}"></span>${feature.id}</td>
           <td>${feature.year == null ? '—' : feature.year}</td>
           <td>${escapeHtml(feature.subtype)}</td>
@@ -534,10 +535,8 @@ function renderTable() {
   updateSortIndicators();
 }
 
+/** Filters again shortly, so a burst of changes is handled once. */
 function scheduleApply(delay) {
-  if (applyTimer) clearTimeout(applyTimer);
-  applyTimer = setTimeout(() => {
-    applyTimer = 0;
-    applyFilters();
-  }, delay == null ? 140 : delay);
+  clearTimeout(applyTimer);
+  applyTimer = setTimeout(applyFilters, delay || 0);
 }

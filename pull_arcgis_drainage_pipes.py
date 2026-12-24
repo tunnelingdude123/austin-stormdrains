@@ -6,16 +6,16 @@ Source: https://services.arcgis.com/0L95CJ0VTaxqcmED/arcgis/rest/services/UTILIT
 Layer name: Drainage Pipe
 
 Outputs (in this folder):
-  Austin_ArcGIS_Drainage_Pipes.geojson
-  Austin_ArcGIS_Drainage_Pipes.csv
+  _raw_features_arcgis.json.gz
   metadata_arcgis.json
+
+prepare_map_data.py turns the download into the CSV and GeoJSON for the map.
 
 Requires: Python 3.9+
 """
 
 from __future__ import annotations
 
-import csv
 import gzip
 import json
 import os
@@ -46,8 +46,6 @@ USER_AGENT = (
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
 )
 
-GEOJSON_PATH = os.path.join(OUT_DIR, "Austin_ArcGIS_Drainage_Pipes.geojson")
-CSV_PATH = os.path.join(OUT_DIR, "Austin_ArcGIS_Drainage_Pipes.csv")
 META_PATH = os.path.join(OUT_DIR, "metadata_arcgis.json")
 CACHE_PATH = os.path.join(OUT_DIR, "_raw_features_arcgis.json.gz")
 
@@ -154,42 +152,6 @@ def load_cache() -> tuple[int, list[dict]]:
     return payload["count"], payload["features"]
 
 
-def feature_to_row(f: dict) -> dict:
-    """Flatten a GeoJSON feature into a row dict for CSV export."""
-    props = f.get("properties") or {}
-    geom = f.get("geometry") or {}
-    coords = geom.get("coordinates") or []
-    row = dict(props)
-    row["geometry"] = json.dumps(geom) if geom else ""
-    row["start_lon"] = coords[0][0] if coords else ""
-    row["start_lat"] = coords[0][1] if coords else ""
-    row["end_lon"] = coords[-1][0] if coords else ""
-    row["end_lat"] = coords[-1][1] if coords else ""
-    return row
-
-
-def write_csv(rows: list[dict], fields: list[str]) -> None:
-    with open(CSV_PATH, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
-        writer.writeheader()
-        for row in rows:
-            writer.writerow(row)
-
-
-def write_geojson(features: list[dict], count: int, meta: dict) -> None:
-    fc = {
-        "type": "FeatureCollection",
-        "name": "Austin_ArcGIS_Drainage_Pipes",
-        "source": LAYER_URL,
-        "query_url": QUERY_URL,
-        "pulled_at_utc": datetime.now(timezone.utc).isoformat(),
-        "count": count,
-        "features": features,
-    }
-    with open(GEOJSON_PATH, "w", encoding="utf-8") as f:
-        json.dump(fc, f)
-
-
 def write_metadata(count: int, meta: dict, total_length_ft: float) -> None:
     meta_out = {
         "source_page": SOURCE_PAGE,
@@ -204,10 +166,6 @@ def write_metadata(count: int, meta: dict, total_length_ft: float) -> None:
         "coordinate_system": "WGS84 / EPSG:4326",
         "total_shape_length_ft": total_length_ft,
         "total_shape_length_miles": total_length_ft / 5280,
-        "outputs": {
-            "geojson": "Austin_ArcGIS_Drainage_Pipes.geojson",
-            "csv": "Austin_ArcGIS_Drainage_Pipes.csv",
-        },
     }
     with open(META_PATH, "w", encoding="utf-8") as f:
         json.dump(meta_out, f, indent=2)
@@ -227,8 +185,6 @@ def main() -> None:
         features = download_features(count)
         save_cache(features, count)
 
-    # Build rows and compute total length
-    rows = [feature_to_row(f) for f in features]
     total_length = 0.0
     for f in features:
         props = f.get("properties") or {}
@@ -239,34 +195,9 @@ def main() -> None:
             except (TypeError, ValueError):
                 pass
 
-    # Determine CSV field order
-    field_order = [
-        "OBJECTID", "DRAINAGE_ID", "JTX_JOBID", "COMMENTS",
-        "UP_NODE_ID", "DN_NODE_ID", "UP_NODE_TYPE", "DN_NODE_TYPE",
-        "CREATED_BY", "CREATED_DATE", "MODIFIED_BY", "MODIFIED_DATE",
-        "CHECKED_BY", "WATERSHED", "MAP_INDEX", "MAPSCO",
-        "DATE_BUILT", "YEAR_BUILT", "YEAR_SOURCE", "YEAR_ABANDONED",
-        "LOCATION_SOURCE", "PLACE_ID", "OBSERVATION", "DIMEN_SOURCE",
-        "UP_ELEV_SOURCE", "DN_ELEV_SOURCE", "UP_INVERT", "DN_INVERT",
-        "SLOPE", "SLOPE_EST", "LENGTH", "OWNERSHIP", "MAINTENANCE",
-        "STRUCT_SHAPE", "WIDTH", "HEIGHT", "MATERIAL", "SUBTYPE",
-        "GLOBALID", "EDIT_STATUS", "FME_DATE", "STATUS",
-        "Shape__Length", "SHAPE.LEN",
-        "geometry", "start_lon", "start_lat", "end_lon", "end_lat",
-    ]
-    all_fields = set()
-    for row in rows:
-        all_fields.update(row.keys())
-    for extra in sorted(all_fields - set(field_order)):
-        field_order.append(extra)
-
-    write_csv(rows, field_order)
-    write_geojson(features, count, {})
     write_metadata(count, {}, total_length)
 
-    print(f"\nDone. {count:,} features written.")
-    print(f"  GeoJSON: {GEOJSON_PATH}")
-    print(f"  CSV: {CSV_PATH}")
+    print(f"\nDone. {count:,} features downloaded.")
     print(f"  Metadata: {META_PATH}")
     print(f"  Total length: {total_length:,.1f} ft ({total_length/5280:,.2f} miles)")
 

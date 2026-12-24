@@ -1,18 +1,33 @@
 {
   "source_page": "https://www.arcgis.com/home/item.html?id=c75669e7185b4a7593fb397b67cbaa43",
   "service_url": "https://services.arcgis.com/0L95CJ0VTaxqcmED/arcgis/rest/services/UTILITIESCOMMUNICATION_DrainagePipe/FeatureServer",
-  "layer_id": 0,
-  "layer_name": "Drainage Pipe",
-  "layer_url": "https://services.arcgis.com/0L95CJ0VTaxqcmED/arcgis/rest/services/UTILITIESCOMMUNICATION_DrainagePipe/FeatureServer/0",
-  "query_url": "https://services.arcgis.com/0L95CJ0VTaxqcmED/arcgis/rest/services/UTILITIESCOMMUNICATION_DrainagePipe/FeatureServer/0/query",
-  "feature_count": 171635,
-  "pulled_at_utc": "2026-11-03 14:48:06 UTC",
-  "pulled_at_local": "2026-11-03 08:48:06 AM CST",
+  "open_drainage_source": "metadata_open_drainage.json",
+  "feature_count": 196809,
+  "by_type": {
+    "Storm Drain": 130225,
+    "Open Channel": 21937,
+    "Lateral": 21253,
+    "Culvert": 20234,
+    "Linear Drain": 2773,
+    "Bar Ditch": 387
+  },
+  "by_status": {
+    "Active": 173623,
+    "Decommissioned and Removed": 18924,
+    "Inactive but Still In Place": 1787,
+    "Under Construction": 1254,
+    "Never Constructed": 1047,
+    "To be Removed": 173,
+    "Inactive and Decommissioned": 1
+  },
+  "pulled_at_utc": "2026-12-24 20:13:09 UTC",
+  "pulled_at_local": "2026-12-24 02:13:09 PM CST",
+  "prepared_at_local": "2026-12-24 02:17:01 PM CST",
   "coordinate_system": "WGS84 / EPSG:4326",
-  "total_shape_length_ft": 12348437.252759358,
-  "total_shape_length_miles": 2338.7191766589694,
+  "total_shape_length_ft": 15694455.94,
+  "total_shape_length_miles": 2972.43,
   "outputs": {
-    "geojson": "Austin_ArcGIS_Drainage_Pipes.geojson",
-    "csv": "Austin_ArcGIS_Drainage_Pipes.csv"
+    "csv": "Austin_ArcGIS_Drainage_Pipes.csv",
+    "geojson": "Austin_ArcGIS_Drainage_Pipes.geojson"
   }
 }

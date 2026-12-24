@@ -215,6 +215,9 @@ def to_local_datetime(epoch_ms: int | float | None) -> datetime | None:
     return dt.astimezone(LOCAL_TZ).replace(tzinfo=None)
 
 
+# Date-only fields are stored as midnight UTC. Shifting them to local time would
+# show the day before.
+DATE_ONLY_FIELDS = {"DATE_BUILT", "REHAB_DATE"}
 DATE_FIELDS = {"DATE_BUILT", "CREATED_DATE", "MODIFIED_DATE", "FME_DATE", "REHAB_DATE"}
 
 # Numeric fields that should not be replaced by their coded-domain labels.
@@ -248,9 +251,15 @@ TRANSLATE_FIELDS = {
 }
 
 
+# Labels missing from the City's code lists (see drainage_common.EXTRA_LABELS).
+EXTRA_LABELS = {("WATERSHED", "LBL"): "Lady Bird Lake", ("LOCATION_SOURCE", "TXDOT"): "TxDOT"}
+
+
 def friendly_value(field: str, value, domains: dict[str, dict[str, str]]):
     if value is None:
         return None
+    if field in DATE_ONLY_FIELDS:
+        return datetime(1970, 1, 1) + timedelta(milliseconds=value)
     if field in DATE_FIELDS:
         return to_local_datetime(value)
     if field in KEEP_NUMERIC:
@@ -258,7 +267,7 @@ def friendly_value(field: str, value, domains: dict[str, dict[str, str]]):
     if field in TRANSLATE_FIELDS:
         if field == "ENABLED":
             return {1: "Yes", 0: "No"}.get(value, value)
-        return domains.get(field, {}).get(str(value), value)
+        return domains.get(field, {}).get(str(value), EXTRA_LABELS.get((field, value), value))
     return value
 
 
