@@ -1,0 +1,7 @@
+__pycache__/
+
+# Too large for GitHub. The cached _raw_features*.json.gz files hold the same
+# lines, and the pull and merge scripts write these again.
+Austin_ArcGIS_Drainage_Pipes.geojson
+Austin_FloodPro_Drainage_Pipes.geojson
+Austin_Public_Drainage_Pipes.geojson

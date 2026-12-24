@@ -2,16 +2,27 @@
    Core: data, helpers, state, filtering and sorting
    ========================================================================== */
 
-const DATA = PIPE_DATA;
+async function loadData() {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('This browser is too old to open the map. Please update it, or use a current version of Chrome, Edge, Firefox or Safari.');
+  }
+  const chunks = document.querySelectorAll('script.pipe-data');
+  if (!chunks.length) throw new Error('Embedded pipe data was not found.');
+  const parts = Array.from(chunks, (chunk) => {
+    const text = atob(chunk.textContent);
+    const bytes = new Uint8Array(text.length);
+    for (let i = 0; i < text.length; i += 1) bytes[i] = text.charCodeAt(i);
+    chunk.remove();
+    return bytes;
+  });
+  const stream = new Blob(parts).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Response(stream).json();
+}
+
+const DATA = await loadData();
 const META = DATA.meta;
 const DICT = DATA.dict;
-
-const R = {
-  oid: 0, id: 1, subtype: 2, maintenance: 3, watershed: 4, material: 5, shape: 6,
-  width: 7, height: 8, length: 9, year: 10, dateBuilt: 11, created: 12, modified: 13,
-  upNode: 14, dnNode: 15, upNodeType: 16, dnNodeType: 17, locSource: 18,
-  dimSource: 19, comments: 20, geom: 21,
-};
+const COUNT = DATA.counts.length;
 
 const CAT_CONFIG = [
   { key: 'subtypes', dict: 'subtype', container: 'subtypeFilter', label: 'Subtype' },
@@ -20,6 +31,8 @@ const CAT_CONFIG = [
   { key: 'maintenance', dict: 'maintenance', container: 'maintenanceFilter', label: 'Maintenance' },
   { key: 'watersheds', dict: 'watershed', container: 'watershedFilter', label: 'Watershed' },
 ];
+// Not every dataset records a status.
+if (DICT.status) CAT_CONFIG.push({ key: 'statuses', dict: 'status', container: 'statusFilter', label: 'Status' });
 
 const COLOR_MODES = [
   { value: 'year', label: 'Year built' },
@@ -32,6 +45,7 @@ const COLOR_MODES = [
   { value: 'maintenance', label: 'Maintenance' },
   { value: 'watershed', label: 'Watershed' },
 ];
+if (DICT.status) COLOR_MODES.push({ value: 'status', label: 'Status' });
 
 const SORT_OPTIONS = [
   { value: 'year', label: 'Year built' },
@@ -51,7 +65,7 @@ const SORT_OPTIONS = [
 ];
 
 const YEAR_BINS = [
-  { max: 1949, label: '1915–1949', color: '#0d0887', key: 'y0' },
+  { max: 1949, label: `${Math.min(META.yearMin, 1949)}–1949`, color: '#0d0887', key: 'y0' },
   { max: 1959, label: '1950–1959', color: '#46039f', key: 'y1' },
   { max: 1969, label: '1960–1969', color: '#7201a8', key: 'y2' },
   { max: 1979, label: '1970–1979', color: '#9c179e', key: 'y3' },
@@ -59,7 +73,7 @@ const YEAR_BINS = [
   { max: 1999, label: '1990–1999', color: '#d8576b', key: 'y5' },
   { max: 2009, label: '2000–2009', color: '#ed7953', key: 'y6' },
   { max: 2019, label: '2010–2019', color: '#fb9f3a', key: 'y7' },
-  { max: 2025, label: '2020–2025', color: '#f0f921', key: 'y8' },
+  { max: Infinity, label: `2020–${Math.max(META.yearMax, 2020)}`, color: '#f0f921', key: 'y8' },
 ];
 
 const WIDTH_BINS = [
@@ -125,6 +139,16 @@ const SUBTYPE_COLORS = {
   'Storm Drain': '#2563eb',
   'Culvert': '#f59e0b',
   'Lateral': '#10b981',
+  'Open Channel': '#06b6d4',
+  'Bar Ditch': '#a16207',
+  'Linear Drain': '#ec4899',
+};
+
+const STATUS_COLORS = {
+  'Active': '#2563eb',
+  'Under Construction': '#f59e0b',
+  'Inactive but Still In Place': '#8b5cf6',
+  'Decommissioned and Removed': '#dc2626',
 };
 
 const SHAPE_COLORS = {
@@ -142,9 +166,14 @@ const MAINTENANCE_COLORS = {
   'City of Austin': '#2563eb',
 };
 
+// Values without a hand-picked colour get one from a spread of hues.
+function spreadColor(index) {
+  return `hsl(${Math.round((index * 137.508) % 360)}, 65%, 45%)`;
+}
+
 const WATERSHED_COLORS = {};
 DICT.watershed.forEach((name, i) => {
-  WATERSHED_COLORS[name] = `hsl(${Math.round((i * 137.508) % 360)}, 65%, 45%)`;
+  WATERSHED_COLORS[name] = spreadColor(i);
 });
 
 const CATEGORY_COLORS = {
@@ -153,19 +182,16 @@ const CATEGORY_COLORS = {
   shape: SHAPE_COLORS,
   maintenance: MAINTENANCE_COLORS,
   watershed: WATERSHED_COLORS,
+  status: STATUS_COLORS,
 };
 
-const ALL = [];
-const BY_ID = new Map();
 const VALUE_COUNTS = {};
 
-let filtered = [];
-let selected = null;
+// Every segment is identified by its index into the data columns.
+let filtered = new Int32Array(0);
+let visible = new Uint8Array(COUNT);
+let selected = -1;
 let map = null;
-let canvas = null;
-let ctx = null;
-let selectionMarker = null;
-let drawRaf = 0;
 let applyTimer = 0;
 let toastTimer = 0;
 
@@ -258,9 +284,7 @@ function displayCategory(config, value) {
 
 function categoryColor(mode, value) {
   if (value == null || value === '' || value === 'No Data' || value === '—') return UNKNOWN_COLOR;
-  const table = CATEGORY_COLORS[mode];
-  if (table && table[value]) return table[value];
-  return UNKNOWN_COLOR;
+  return CATEGORY_COLORS[mode][value] || spreadColor(DICT[mode].indexOf(value) + 3);
 }
 
 function csvEscape(value) {
@@ -273,133 +297,160 @@ function clamp(value, min, max) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Geometry                                                                   */
+/* Columns                                                                    */
 /* -------------------------------------------------------------------------- */
 
+const CATEGORIES = ['subtype', 'maintenance', 'watershed', 'material', 'shape', 'upNodeType', 'dnNodeType', 'locSource', 'dimSource'];
+if (DICT.status) CATEGORIES.push('status');
+const NUMBERS = ['oid', 'id', 'width', 'height', 'length', 'year', 'dateBuilt', 'created', 'modified', 'upNode', 'dnNode'];
+
+// Categories hold a dictionary index, or -1. Numbers hold NaN when unknown.
+// Dates are seconds since 1970 in Austin wall-clock time.
+const COL = { comments: DATA.columns.comments };
+for (const key of CATEGORIES) COL[key] = Int16Array.from(DATA.columns[key]);
+for (const key of NUMBERS) {
+  COL[key] = Float64Array.from(DATA.columns[key], (value) => (value == null ? NaN : value));
+}
+
+// Vertices of segment i are LINE_START[i] up to LINE_START[i + 1]. Coordinates
+// are web-mercator fractions of the world, so drawing only scales and shifts.
+const LINE_START = new Uint32Array(COUNT + 1);
+for (let i = 0; i < COUNT; i += 1) LINE_START[i + 1] = LINE_START[i] + DATA.counts[i];
+const LINE_X = new Float64Array(LINE_START[COUNT]);
+const LINE_Y = new Float64Array(LINE_START[COUNT]);
+
+// Bounds as [minX, minY, maxX, maxY], per segment and per block of segments.
+// Neighbouring segments share a block because the data is sorted by location.
+const BLOCK = 64;
+const BLOCKS = Math.ceil(COUNT / BLOCK);
+const LINE_BOUNDS = new Float64Array(COUNT * 4);
+const BLOCK_BOUNDS = new Float64Array(BLOCKS * 4);
+
+function mercatorX(lon) {
+  return (lon + 180) / 360;
+}
+
 function mercatorY(lat) {
-  const safe = Math.max(-85.05112878, Math.min(85.05112878, lat));
-  const sin = Math.sin((safe * Math.PI) / 180);
+  const sin = Math.sin((lat * Math.PI) / 180);
   return 0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI);
 }
 
-function decodeGeometry(encoded) {
-  const parts = encoded.split(',');
-  const count = parts.length >> 1;
-  const norm = new Float64Array(count * 2);
-  let x = 0;
-  let y = 0;
-  let startLon = 0;
-  let startLat = 0;
-  let midLon = 0;
-  let midLat = 0;
-  let minLat = Infinity;
-  let minLon = Infinity;
-  let maxLat = -Infinity;
-  let maxLon = -Infinity;
-  const midIndex = count >> 1;
-
-  for (let i = 0; i < count; i += 1) {
-    x += parseInt(parts[i * 2], 36);
-    y += parseInt(parts[i * 2 + 1], 36);
-    const lon = x / 100000;
-    const lat = y / 100000;
-    if (i === 0) {
-      startLon = lon;
-      startLat = lat;
-    }
-    if (i === midIndex) {
-      midLon = lon;
-      midLat = lat;
-    }
-    if (lat < minLat) minLat = lat;
-    if (lat > maxLat) maxLat = lat;
-    if (lon < minLon) minLon = lon;
-    if (lon > maxLon) maxLon = lon;
-    norm[i * 2] = (lon + 180) / 360;
-    norm[i * 2 + 1] = mercatorY(lat);
-  }
-
-  return {
-    norm,
-    startLon,
-    startLat,
-    endLon: x / 100000,
-    endLat: y / 100000,
-    midLon,
-    midLat,
-    bounds: [minLat, minLon, maxLat, maxLon],
-  };
+function longitude(x) {
+  return x * 360 - 180;
 }
 
-/* -------------------------------------------------------------------------- */
-/* Features                                                                   */
-/* -------------------------------------------------------------------------- */
+function latitude(y) {
+  return (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180) / Math.PI;
+}
 
-function buildFeatures() {
-  for (const row of DATA.rows) {
-    const geometry = decodeGeometry(row[R.geom]);
-    const subtype = DICT.subtype[row[R.subtype]] || '—';
-    const maintenance = DICT.maintenance[row[R.maintenance]] || '—';
-    const watershed = DICT.watershed[row[R.watershed]] || '—';
-    const material = DICT.material[row[R.material]] || '—';
-    const shape = DICT.shape[row[R.shape]] || '—';
-    const upNodeType = DICT.upNodeType[row[R.upNodeType]] || '—';
-    const dnNodeType = DICT.dnNodeType[row[R.dnNodeType]] || '—';
-    const locSource = DICT.locSource[row[R.locSource]] || '—';
-    const dimSource = DICT.dimSource[row[R.dimSource]] || '—';
+function growBounds(bounds, at, x0, y0, x1, y1) {
+  if (x0 < bounds[at]) bounds[at] = x0;
+  if (y0 < bounds[at + 1]) bounds[at + 1] = y0;
+  if (x1 > bounds[at + 2]) bounds[at + 2] = x1;
+  if (y1 > bounds[at + 3]) bounds[at + 3] = y1;
+}
 
-    const feature = {
-      oid: row[R.oid],
-      id: row[R.id],
-      subtype,
-      maintenance,
-      watershed,
-      material,
-      shape,
-      width: row[R.width],
-      height: row[R.height],
-      length: row[R.length],
-      year: row[R.year],
-      dateBuilt: row[R.dateBuilt],
-      created: row[R.created],
-      modified: row[R.modified],
-      upNode: row[R.upNode],
-      dnNode: row[R.dnNode],
-      upNodeType,
-      dnNodeType,
-      locSource,
-      dimSource,
-      comments: row[R.comments],
-      geom: geometry.norm,
-      startLon: geometry.startLon,
-      startLat: geometry.startLat,
-      endLon: geometry.endLon,
-      endLat: geometry.endLat,
-      midLon: geometry.midLon,
-      midLat: geometry.midLat,
-      bounds: geometry.bounds,
-      search: '',
-    };
+function emptyBounds(bounds) {
+  for (let i = 0; i < bounds.length; i += 4) {
+    bounds[i] = Infinity;
+    bounds[i + 1] = Infinity;
+    bounds[i + 2] = -Infinity;
+    bounds[i + 3] = -Infinity;
+  }
+}
 
-    feature.search = [
-      feature.id, feature.oid, feature.subtype, feature.maintenance, feature.watershed,
-      feature.material, feature.shape, feature.year, feature.dateBuilt, feature.upNode,
-      feature.dnNode, feature.upNodeType, feature.dnNodeType, feature.locSource,
-      feature.dimSource, feature.comments,
-    ].filter((value) => value != null && value !== '').join(' ').toLowerCase();
-
-    ALL.push(feature);
-    BY_ID.set(feature.id, feature);
+function buildGeometry() {
+  const { deltas } = DATA;
+  let lon = 0;
+  let lat = 0;
+  emptyBounds(LINE_BOUNDS);
+  emptyBounds(BLOCK_BOUNDS);
+  for (let i = 0; i < COUNT; i += 1) {
+    const at = i * 4;
+    for (let v = LINE_START[i]; v < LINE_START[i + 1]; v += 1) {
+      lon += deltas[v * 2];
+      lat += deltas[v * 2 + 1];
+      const x = mercatorX(lon / 1e6);
+      const y = mercatorY(lat / 1e6);
+      LINE_X[v] = x;
+      LINE_Y[v] = y;
+      growBounds(LINE_BOUNDS, at, x, y, x, y);
+    }
+    growBounds(BLOCK_BOUNDS, Math.floor(i / BLOCK) * 4,
+      LINE_BOUNDS[at], LINE_BOUNDS[at + 1], LINE_BOUNDS[at + 2], LINE_BOUNDS[at + 3]);
   }
 
   for (const config of CAT_CONFIG) {
-    const counts = new Map();
-    for (const feature of ALL) {
-      const value = feature[config.dict];
-      counts.set(value, (counts.get(value) || 0) + 1);
-    }
-    VALUE_COUNTS[config.key] = counts;
+    const column = COL[config.dict];
+    const counts = new Uint32Array(DICT[config.dict].length);
+    for (let i = 0; i < COUNT; i += 1) if (column[i] >= 0) counts[column[i]] += 1;
+    VALUE_COUNTS[config.key] = new Map(DICT[config.dict].map((value, code) => [value, counts[code]]));
   }
+
+  // The parsed JSON is no longer needed; let the browser reclaim it.
+  DATA.columns = null;
+  DATA.deltas = null;
+  DATA.counts = null;
+}
+
+/** Calls visit(i) for each shown segment whose bounds touch the given box. */
+function eachVisible(minX, minY, maxX, maxY, visit) {
+  for (let block = 0; block < BLOCKS; block += 1) {
+    const b = block * 4;
+    if (BLOCK_BOUNDS[b] > maxX || BLOCK_BOUNDS[b + 2] < minX
+      || BLOCK_BOUNDS[b + 1] > maxY || BLOCK_BOUNDS[b + 3] < minY) continue;
+    const end = Math.min(COUNT, (block + 1) * BLOCK);
+    for (let i = block * BLOCK; i < end; i += 1) {
+      const at = i * 4;
+      if (visible[i] && LINE_BOUNDS[at] <= maxX && LINE_BOUNDS[at + 2] >= minX
+        && LINE_BOUNDS[at + 1] <= maxY && LINE_BOUNDS[at + 3] >= minY) visit(i);
+    }
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Reading one segment                                                        */
+/* -------------------------------------------------------------------------- */
+
+function dateText(seconds, length) {
+  return Number.isNaN(seconds) ? null : new Date(seconds * 1000).toISOString().slice(0, length).replace('T', ' ');
+}
+
+/** The attributes of one segment as a plain object, for the table and details. */
+function readFeature(i) {
+  const number = (key) => (Number.isNaN(COL[key][i]) ? null : COL[key][i]);
+  const category = (key) => DICT[key][COL[key][i]] || '—';
+  const first = LINE_START[i];
+  const last = LINE_START[i + 1] - 1;
+  return {
+    index: i,
+    oid: COL.oid[i],
+    id: COL.id[i],
+    subtype: category('subtype'),
+    maintenance: category('maintenance'),
+    watershed: category('watershed'),
+    material: category('material'),
+    shape: category('shape'),
+    width: number('width'),
+    height: number('height'),
+    length: number('length'),
+    year: number('year'),
+    dateBuilt: dateText(COL.dateBuilt[i], 10),
+    created: dateText(COL.created[i], 19),
+    modified: dateText(COL.modified[i], 19),
+    upNode: number('upNode'),
+    dnNode: number('dnNode'),
+    upNodeType: category('upNodeType'),
+    dnNodeType: category('dnNodeType'),
+    locSource: category('locSource'),
+    dimSource: category('dimSource'),
+    comments: COL.comments[i],
+    status: DICT.status ? category('status') : null,
+    startLon: longitude(LINE_X[first]),
+    startLat: latitude(LINE_Y[first]),
+    endLon: longitude(LINE_X[last]),
+    endLat: latitude(LINE_Y[last]),
+  };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -414,6 +465,7 @@ function defaultState() {
     shapes: new Set(DICT.shape),
     maintenance: new Set(DICT.maintenance),
     watersheds: new Set(DICT.watershed),
+    statuses: new Set(DICT.status),
     yearMin: META.yearMin,
     yearMax: META.yearMax,
     yearUnknown: false,
@@ -435,7 +487,6 @@ function defaultState() {
     sortDir: 'desc',
     page: 1,
     pageSize: 50,
-    selectedId: null,
   };
 }
 
@@ -449,6 +500,7 @@ function resetStateValues() {
   state.shapes = fresh.shapes;
   state.maintenance = fresh.maintenance;
   state.watersheds = fresh.watersheds;
+  state.statuses = fresh.statuses;
   state.yearMin = fresh.yearMin;
   state.yearMax = fresh.yearMax;
   state.yearUnknown = fresh.yearUnknown;
@@ -468,145 +520,139 @@ function resetStateValues() {
   state.sortKey = fresh.sortKey;
   state.sortDir = fresh.sortDir;
   state.page = 1;
-  state.selectedId = null;
 }
 
 /* -------------------------------------------------------------------------- */
 /* Filtering and sorting                                                      */
 /* -------------------------------------------------------------------------- */
 
-function passesFilter(feature, terms) {
-  for (const term of terms) {
-    if (!feature.search.includes(term)) return false;
-  }
+/** A test for one search word: true when any attribute contains it. */
+function searchTest(term) {
+  const matches = CATEGORIES.map((key) => ({
+    column: COL[key],
+    hit: DICT[key].map((value) => value.toLowerCase().includes(term)),
+  })).filter((entry) => entry.hit.includes(true));
+  // Only digits and dashes can match a number or a date, so words skip those.
+  const numeric = /^[\d.-]+$/.test(term);
 
-  if (state.subtypes.size !== DICT.subtype.length && !state.subtypes.has(feature.subtype)) return false;
-  if (state.materials.size !== DICT.material.length && !state.materials.has(feature.material)) return false;
-  if (state.shapes.size !== DICT.shape.length && !state.shapes.has(feature.shape)) return false;
-  if (state.maintenance.size !== DICT.maintenance.length && !state.maintenance.has(feature.maintenance)) return false;
-  if (state.watersheds.size !== DICT.watershed.length && !state.watersheds.has(feature.watershed)) return false;
-
-  const yearActive = state.yearMin > META.yearMin || state.yearMax < META.yearMax;
-  if (yearActive) {
-    if (feature.year == null) {
-      if (!state.yearUnknown) return false;
-    } else if (feature.year < state.yearMin || feature.year > state.yearMax) {
-      return false;
+  return (i) => {
+    for (const { column, hit } of matches) if (column[i] >= 0 && hit[column[i]]) return true;
+    if (numeric) {
+      for (const key of ['id', 'oid', 'upNode', 'dnNode', 'year']) {
+        if (String(COL[key][i]).includes(term)) return true;
+      }
+      const built = dateText(COL.dateBuilt[i], 10);
+      if (built && built.includes(term)) return true;
     }
-  }
-
-  const widthActive = state.widthMin > 0 || state.widthMax < META.widthMax;
-  if (widthActive) {
-    if (feature.width == null) {
-      if (!state.widthUnknown) return false;
-    } else if (feature.width < state.widthMin || feature.width > state.widthMax) {
-      return false;
-    }
-  }
-
-  const heightActive = state.heightMin > 0 || state.heightMax < META.heightMax;
-  if (heightActive) {
-    if (feature.height == null) {
-      if (!state.heightUnknown) return false;
-    } else if (feature.height < state.heightMin || feature.height > state.heightMax) {
-      return false;
-    }
-  }
-
-  const lengthMax = Math.ceil(META.maxLengthFt);
-  if (state.lengthMin > 0 || state.lengthMax < lengthMax) {
-    if (feature.length == null) return false;
-    if (feature.length < state.lengthMin || feature.length > state.lengthMax) return false;
-  }
-
-  if (state.createdFrom || state.createdTo) {
-    if (!feature.created) return false;
-    const created = feature.created.slice(0, 10);
-    if (state.createdFrom && created < state.createdFrom) return false;
-    if (state.createdTo && created > state.createdTo) return false;
-  }
-
-  if (state.modifiedFrom || state.modifiedTo) {
-    if (!feature.modified) return false;
-    const modified = feature.modified.slice(0, 10);
-    if (state.modifiedFrom && modified < state.modifiedFrom) return false;
-    if (state.modifiedTo && modified > state.modifiedTo) return false;
-  }
-
-  if (state.commentsOnly && !feature.comments) return false;
-
-  return true;
+    const comments = COL.comments[i];
+    return Boolean(comments) && comments.toLowerCase().includes(term);
+  };
 }
 
-function sortValue(feature, key) {
-  switch (key) {
-    case 'id': return feature.id;
-    case 'oid': return feature.oid;
-    case 'year': return feature.year;
-    case 'dateBuilt': return feature.dateBuilt;
-    case 'width': return feature.width;
-    case 'height': return feature.height;
-    case 'length': return feature.length;
-    case 'created': return feature.created;
-    case 'modified': return feature.modified;
-    case 'subtype': return feature.subtype;
-    case 'material': return feature.material;
-    case 'shape': return feature.shape;
-    case 'watershed': return feature.watershed;
-    case 'maintenance': return feature.maintenance;
-    default: return feature.id;
+function rangeTest(key, min, max, keepUnknown) {
+  const column = COL[key];
+  return (i) => (Number.isNaN(column[i]) ? keepUnknown : column[i] >= min && column[i] <= max);
+}
+
+function dayStart(text) {
+  return Date.parse(`${text}T00:00:00Z`) / 1000;
+}
+
+/** Tests for the filters that are switched on, cheapest first. */
+function activeTests() {
+  const tests = [];
+  for (const { key, dict } of CAT_CONFIG) {
+    if (state[key].size === DICT[dict].length) continue;
+    const column = COL[dict];
+    const allowed = DICT[dict].map((value) => state[key].has(value));
+    tests.push((i) => column[i] >= 0 && allowed[column[i]]);
   }
+  if (state.yearMin > META.yearMin || state.yearMax < META.yearMax) {
+    tests.push(rangeTest('year', state.yearMin, state.yearMax, state.yearUnknown));
+  }
+  if (state.widthMin > 0 || state.widthMax < META.widthMax) {
+    tests.push(rangeTest('width', state.widthMin, state.widthMax, state.widthUnknown));
+  }
+  if (state.heightMin > 0 || state.heightMax < META.heightMax) {
+    tests.push(rangeTest('height', state.heightMin, state.heightMax, state.heightUnknown));
+  }
+  if (state.lengthMin > 0 || state.lengthMax < Math.ceil(META.maxLengthFt)) {
+    tests.push(rangeTest('length', state.lengthMin, state.lengthMax, false));
+  }
+  for (const key of ['created', 'modified']) {
+    const from = state[`${key}From`];
+    const to = state[`${key}To`];
+    if (!from && !to) continue;
+    const min = from ? dayStart(from) : -Infinity;
+    const max = to ? dayStart(to) + 86399 : Infinity;
+    tests.push(rangeTest(key, min, max, false));
+  }
+  if (state.commentsOnly) tests.push((i) => Boolean(COL.comments[i]));
+  for (const term of state.search.toLowerCase().split(/\s+/).filter(Boolean)) tests.push(searchTest(term));
+  return tests;
+}
+
+const sortedOrders = new Map();
+
+/** All segments in the current sort order. Each order is worked out once. */
+function sortedOrder() {
+  const cacheKey = `${state.sortKey} ${state.sortDir}`;
+  let order = sortedOrders.get(cacheKey);
+  if (order) return order;
+
+  let values = COL[state.sortKey];
+  if (DICT[state.sortKey]) {
+    // Rank the few distinct names once instead of comparing text per segment.
+    const names = DICT[state.sortKey];
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    const rank = new Float64Array(names.length);
+    names.map((name, code) => code)
+      .sort((a, b) => collator.compare(names[a], names[b]))
+      .forEach((code, position) => { rank[code] = position; });
+    values = Float64Array.from(values, (code) => (code < 0 ? NaN : rank[code]));
+  }
+
+  const direction = state.sortDir === 'asc' ? 1 : -1;
+  const ids = COL.id;
+  const keys = Float64Array.from(values, (value) => (Number.isNaN(value) ? Infinity : value * direction));
+  order = Int32Array.from({ length: COUNT }, (_, i) => i);
+  order.sort((a, b) => {
+    if (keys[a] < keys[b]) return -1;
+    if (keys[a] > keys[b]) return 1;
+    return ids[a] - ids[b];
+  });
+  sortedOrders.set(cacheKey, order);
+  return order;
 }
 
 function sortFiltered() {
-  const key = state.sortKey;
-  const direction = state.sortDir === 'asc' ? 1 : -1;
-  filtered.sort((a, b) => {
-    const av = sortValue(a, key);
-    const bv = sortValue(b, key);
-    if (av == null && bv == null) return a.id - b.id;
-    if (av == null) return 1;
-    if (bv == null) return -1;
-    if (typeof av === 'string' || typeof bv === 'string') {
-      const cmp = String(av).localeCompare(String(bv), undefined, { numeric: true, sensitivity: 'base' });
-      if (cmp) return cmp * direction;
-    } else {
-      if (av < bv) return -1 * direction;
-      if (av > bv) return 1 * direction;
-    }
-    return a.id - b.id;
-  });
+  filtered = sortedOrder().filter((i) => visible[i]);
 }
 
-function applyFilters(options) {
-  const opts = options || {};
-  const terms = state.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  filtered = ALL.filter((feature) => passesFilter(feature, terms));
+function applyFilters() {
+  const tests = activeTests();
+  for (let i = 0; i < COUNT; i += 1) {
+    let keep = 1;
+    for (let t = 0; t < tests.length; t += 1) {
+      if (!tests[t](i)) {
+        keep = 0;
+        break;
+      }
+    }
+    visible[i] = keep;
+  }
   sortFiltered();
 
-  if (state.selectedId != null) {
-    const stillVisible = filtered.find((feature) => feature.id === state.selectedId);
-    if (stillVisible) {
-      selected = stillVisible;
-    } else {
-      selected = null;
-      state.selectedId = null;
-    }
-  } else {
-    selected = null;
-  }
-
-  if (opts.resetPage !== false) state.page = 1;
-  const totalPages = Math.max(1, Math.ceil(filtered.length / state.pageSize));
-  if (state.page > totalPages) state.page = totalPages;
+  if (selected >= 0 && !visible[selected]) selected = -1;
+  state.page = 1;
 
   updateStats();
   renderTable();
   updateLegend();
   updateQuickChips();
   updateDetail();
-  syncSelectionMarker();
-  scheduleDraw();
+  syncSelection();
+  redrawPipes();
 }
 
 function resortAndRender() {
@@ -624,97 +670,51 @@ function defaultSortDir(key) {
 /* Map colours and legend                                                     */
 /* -------------------------------------------------------------------------- */
 
-function getColorInfo(feature) {
+const COLOR_BINS = { year: YEAR_BINS, width: WIDTH_BINS, height: HEIGHT_BINS, length: LENGTH_BINS };
+const colorings = new Map();
+
+/**
+ * How the current "color by" choice paints the map: the legend entries, and
+ * for every segment the position of its entry.
+ */
+function currentColoring() {
   const mode = state.colorBy;
+  let coloring = colorings.get(mode);
+  if (coloring) return coloring;
 
-  if (mode === 'year') {
-    if (feature.year == null) return { color: UNKNOWN_COLOR, label: 'Unknown', key: 'unknown' };
-    const bin = YEAR_BINS.find((entry) => feature.year <= entry.max) || YEAR_BINS[YEAR_BINS.length - 1];
-    return { color: bin.color, label: bin.label, key: bin.key };
+  const bins = COLOR_BINS[mode];
+  const entries = bins
+    ? bins.map(({ label, color }) => ({ label, color }))
+    : DICT[mode].map((value) => ({
+      label: displayCategory({ dict: mode }, value),
+      color: categoryColor(mode, value),
+      unknown: value === 'No Data',
+    }));
+  const unknown = entries.length;
+  entries.push({ label: 'Unknown', color: UNKNOWN_COLOR, unknown: true });
+
+  const column = COL[mode];
+  const codes = new Uint16Array(COUNT);
+  for (let i = 0; i < COUNT; i += 1) {
+    const value = column[i];
+    if (bins) codes[i] = Number.isNaN(value) ? unknown : bins.findIndex((bin) => value <= bin.max);
+    else codes[i] = value < 0 ? unknown : value;
   }
-
-  if (mode === 'width') {
-    if (feature.width == null) return { color: UNKNOWN_COLOR, label: 'Unknown', key: 'unknown' };
-    const bin = WIDTH_BINS.find((entry) => feature.width <= entry.max) || WIDTH_BINS[WIDTH_BINS.length - 1];
-    return { color: bin.color, label: bin.label, key: bin.key };
-  }
-
-  if (mode === 'height') {
-    if (feature.height == null) return { color: UNKNOWN_COLOR, label: 'Unknown', key: 'unknown' };
-    const bin = HEIGHT_BINS.find((entry) => feature.height <= entry.max) || HEIGHT_BINS[HEIGHT_BINS.length - 1];
-    return { color: bin.color, label: bin.label, key: bin.key };
-  }
-
-  if (mode === 'length') {
-    if (feature.length == null) return { color: UNKNOWN_COLOR, label: 'Unknown', key: 'unknown' };
-    const bin = LENGTH_BINS.find((entry) => feature.length <= entry.max) || LENGTH_BINS[LENGTH_BINS.length - 1];
-    return { color: bin.color, label: bin.label, key: bin.key };
-  }
-
-  const value = feature[mode];
-  return {
-    color: categoryColor(mode, value),
-    label: displayCategory({ dict: mode }, value),
-    key: value == null ? '—' : value,
-  };
-}
-
-function colorModeLabel() {
-  const found = COLOR_MODES.find((mode) => mode.value === state.colorBy);
-  return found ? found.label : state.colorBy;
+  coloring = { entries, codes, binned: Boolean(bins) };
+  colorings.set(mode, coloring);
+  return coloring;
 }
 
 function legendItems() {
-  const mode = state.colorBy;
-
-  if (mode === 'year' || mode === 'width' || mode === 'height' || mode === 'length') {
-    const bins = mode === 'year' ? YEAR_BINS : mode === 'width' ? WIDTH_BINS : mode === 'height' ? HEIGHT_BINS : LENGTH_BINS;
-    const items = bins.map((bin) => ({
-      key: bin.key,
-      label: bin.label,
-      color: bin.color,
-      count: 0,
-    }));
-    const byKey = new Map(items.map((item) => [item.key, item]));
-    let unknown = 0;
-    for (const feature of filtered) {
-      const info = getColorInfo(feature);
-      if (info.key === 'unknown') {
-        unknown += 1;
-      } else {
-        const item = byKey.get(info.key);
-        if (item) item.count += 1;
-      }
-    }
-    if (unknown > 0) {
-      items.push({ key: 'unknown', label: 'Unknown', color: UNKNOWN_COLOR, count: unknown });
-    }
-    return items;
+  const { entries, codes, binned } = currentColoring();
+  const counts = new Uint32Array(entries.length);
+  for (let i = 0; i < COUNT; i += 1) if (visible[i]) counts[codes[i]] += 1;
+  const items = entries
+    .map((entry, code) => ({ ...entry, count: counts[code] }))
+    .filter((item) => item.count > 0 || (binned && !item.unknown));
+  if (!binned) {
+    items.sort((a, b) => Number(Boolean(a.unknown)) - Number(Boolean(b.unknown))
+      || b.count - a.count || a.label.localeCompare(b.label));
   }
-
-  const counts = new Map();
-  for (const feature of filtered) {
-    const info = getColorInfo(feature);
-    const item = counts.get(info.key);
-    if (item) {
-      item.count += 1;
-    } else {
-      counts.set(info.key, {
-        key: info.key,
-        label: info.label,
-        color: info.color,
-        count: 1,
-      });
-    }
-  }
-
-  const items = Array.from(counts.values());
-  items.sort((a, b) => {
-    const aUnknown = a.key === 'No Data' || a.key === '—';
-    const bUnknown = b.key === 'No Data' || b.key === '—';
-    if (aUnknown && !bUnknown) return 1;
-    if (bUnknown && !aUnknown) return -1;
-    return b.count - a.count || String(a.label).localeCompare(String(b.label));
-  });
   return items;
 }

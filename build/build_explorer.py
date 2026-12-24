@@ -1,38 +1,32 @@
 #!/usr/bin/env python3
 """Build a single-file interactive explorer for Austin drainage pipes.
 
-Reads the CSV (attributes) and GeoJSON (line geometry) and writes a
-self-contained HTML file with the data embedded.
+Reads the CSV (attributes) and line geometry and writes a self-contained HTML
+file with the data embedded. page.py does the packing and fills the template.
 
 Usage:
-    python build_explorer.py [floodpro|arcgis]
+    python build_explorer.py [floodpro|arcgis|private|all]
 
-Defaults to floodpro.
+Defaults to floodpro, which also writes index.html.
 """
 
 from __future__ import annotations
 
 import csv
+import gzip
 import json
 import math
 import sys
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from page import write_page
 
 ROOT = Path(__file__).resolve().parent.parent
-BUILD = Path(__file__).resolve().parent
-TEMPLATE_PATH = BUILD / "template.html"
-APP_JS_PATH = BUILD / "app.js"
-DATA_JS_PATH = BUILD / "data.js"
 
-APP_PARTS = [
-    BUILD / "app-00-core.js",
-    BUILD / "app-10-ui.js",
-    BUILD / "app-11-detail.js",
-    BUILD / "app-20-map.js",
-    BUILD / "app-30-init.js",
-]
+LOCAL_TZ = ZoneInfo("America/Chicago")
 
 # Categorical columns that are dictionary-encoded in the embedded data.
 CAT_FIELDS = {
@@ -52,10 +46,12 @@ DATASETS = {
     "floodpro": {
         "csv": ROOT / "Austin_FloodPro_Drainage_Pipes.csv",
         "geojson": ROOT / "Austin_FloodPro_Drainage_Pipes.geojson",
+        "raw": [ROOT / "_raw_features_public.json.gz", ROOT / "_raw_features.json.gz"],
         "meta": ROOT / "metadata_floodpro_merged.json",
         "headers_geojson": ROOT / "Austin_FloodPro_Headers.geojson",
         "manholes_geojson": ROOT / "Austin_FloodPro_Manholes.geojson",
         "output": ROOT / "Austin_FloodPro_Drainage_Pipes_Explorer.html",
+        "copies": [ROOT / "index.html"],
         "title": "Austin FloodPro Drainage Pipes",
         "subtitle": "FloodPro layers 5-8 - interactive explorer",
         "source_page": "https://maps.austintexas.gov/floodpro/",
@@ -69,6 +65,7 @@ DATASETS = {
     "arcgis": {
         "csv": ROOT / "Austin_ArcGIS_Drainage_Pipes.csv",
         "geojson": ROOT / "Austin_ArcGIS_Drainage_Pipes.geojson",
+        "raw": [ROOT / "_raw_features_arcgis.json.gz"],
         "meta": ROOT / "metadata_arcgis.json",
         "output": ROOT / "Austin_ArcGIS_Drainage_Pipes_Explorer.html",
         "title": "Austin ArcGIS Drainage Pipes",
@@ -81,39 +78,23 @@ DATASETS = {
         "other_title": "Austin FloodPro Drainage Pipes",
         "other_output": "Austin_FloodPro_Drainage_Pipes_Explorer.html",
     },
+    "private": {
+        "csv": ROOT / "Austin_Private_Drainage_Pipes.csv",
+        "geojson": ROOT / "Austin_Private_Drainage_Pipes.geojson",
+        "raw": [ROOT / "_raw_features.json.gz"],
+        "meta": ROOT / "metadata.json",
+        "output": ROOT / "Austin_Private_Drainage_Pipes_Explorer.html",
+        "title": "Austin Private Drainage Pipes",
+        "subtitle": "FloodPro layer 8 - interactive explorer",
+        "source_page": "https://maps.austintexas.gov/floodpro/",
+        "source_label": "FloodPro",
+        "source_url": "https://maps.austintexas.gov/arcgis/rest/services/FloodPro/Stormdrain_Infrastructure/MapServer/8",
+        "other_dataset": "floodpro",
+        "other_label": "All FloodPro",
+        "other_title": "Austin FloodPro Drainage Pipes",
+        "other_output": "Austin_FloodPro_Drainage_Pipes_Explorer.html",
+    },
 }
-
-B36 = "0123456789abcdefghijklmnopqrstuvwxyz"
-
-
-def to_b36(n: int) -> str:
-    """Signed base-36 integer. parseInt(s, 36) in JavaScript accepts the sign."""
-    if n < 0:
-        return "-" + to_b36(-n)
-    if n == 0:
-        return "0"
-    out = []
-    while n:
-        n, r = divmod(n, 36)
-        out.append(B36[r])
-    return "".join(reversed(out))
-
-
-def encode_geometry(coords: list[list[float]]) -> str:
-    """Delta + base-36 encode a line at 1e-5 degree precision (~1 m)."""
-    parts: list[str] = []
-    prev_x = prev_y = 0
-    for i, point in enumerate(coords):
-        x = round(float(point[0]) * 100_000)
-        y = round(float(point[1]) * 100_000)
-        if i == 0:
-            parts.append(to_b36(x))
-            parts.append(to_b36(y))
-        else:
-            parts.append(to_b36(x - prev_x))
-            parts.append(to_b36(y - prev_y))
-        prev_x, prev_y = x, y
-    return ",".join(parts)
 
 
 def clean(value: str | None) -> str:
@@ -137,9 +118,43 @@ def number(value: str | None, *, zero_is_null: bool = False) -> int | float | No
     return round(result, 2)
 
 
-def date_part(value: str | None) -> str | None:
+def parse_epoch(text: str) -> datetime | None:
+    """ArcGIS dates are milliseconds since 1970, negative for earlier years."""
+    if not text.lstrip("-").isdigit():
+        return None
+    return datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=int(text))
+
+
+def local_time(value: str | None) -> str | None:
+    """A timestamp as Austin wall-clock time."""
     text = clean(value)
-    return text[:10] if text else None
+    moment = parse_epoch(text)
+    return moment.astimezone(LOCAL_TZ).strftime("%Y-%m-%d %H:%M:%S") if moment else text or None
+
+
+def built_date(value: str | None) -> str | None:
+    """A calendar date. The service stores these as midnight UTC."""
+    text = clean(value)
+    moment = parse_epoch(text)
+    return moment.strftime("%Y-%m-%d") if moment else text[:10] or None
+
+
+def read_features(cfg: dict) -> list[dict]:
+    """Line geometry, from the GeoJSON or else the cached raw downloads.
+
+    The merged GeoJSON files are too large for GitHub, so a fresh clone only
+    has the compressed downloads.
+    """
+    if cfg["geojson"].exists():
+        print(f"Reading {cfg['geojson'].name} ...")
+        with cfg["geojson"].open("r", encoding="utf-8") as f:
+            return json.load(f)["features"]
+    features: list[dict] = []
+    for path in cfg["raw"]:
+        print(f"Reading {path.name} ...")
+        with gzip.open(path, "rt", encoding="utf-8") as f:
+            features += json.load(f)["features"]
+    return features
 
 
 def build_dictionary(rows: list[dict[str, str]], column: str, *, alphabetical: bool = False) -> tuple[list[str], dict[str, int]]:
@@ -164,9 +179,7 @@ def build_dictionary(rows: list[dict[str, str]], column: str, *, alphabetical: b
 def build_dataset(key: str) -> int:
     cfg = DATASETS[key]
     CSV_PATH = cfg["csv"]
-    GEOJSON_PATH = cfg["geojson"]
     META_PATH = cfg["meta"]
-    OUTPUT_PATH = cfg["output"]
 
     print(f"Building {key} dataset...")
     print(f"Reading {CSV_PATH.name} ...")
@@ -175,10 +188,7 @@ def build_dataset(key: str) -> int:
         rows = list(reader)
     print(f"  {len(rows):,} attribute rows")
 
-    print(f"Reading {GEOJSON_PATH.name} ...")
-    with GEOJSON_PATH.open("r", encoding="utf-8") as f:
-        geojson = json.load(f)
-    features = geojson.get("features", [])
+    features = read_features(cfg)
     print(f"  {len(features):,} geometry features")
 
     # Load point features (headers and manholes)
@@ -254,17 +264,17 @@ def build_dataset(key: str) -> int:
                 value = "No Data"
             return indexes[dict_key].get(value, -1)
 
-        width = number(row.get("WIDTH_in"), zero_is_null=True)
-        height = number(row.get("HEIGHT_in"), zero_is_null=True)
+        width = number(row.get("WIDTH_in") or row.get("WIDTH"), zero_is_null=True)
+        height = number(row.get("HEIGHT_in") or row.get("HEIGHT"), zero_is_null=True)
         length = number(row.get("SHAPE_LEN_ft"))
         if length is None:
             length = number(row.get("Shape__Length"))
         if length is None:
             length = number(row.get("SHAPE.LEN"))
         year = number(row.get("YEAR_BUILT"))
-        built = date_part(row.get("DATE_BUILT"))
-        created = clean(row.get("CREATED_DATE")) or None
-        modified = clean(row.get("MODIFIED_DATE")) or None
+        built = built_date(row.get("DATE_BUILT"))
+        created = local_time(row.get("CREATED_DATE"))
+        modified = local_time(row.get("MODIFIED_DATE"))
         comments = clean(row.get("COMMENTS")) or None
         up_node = number(row.get("UP_NODE_ID"))
         dn_node = number(row.get("DN_NODE_ID"))
@@ -324,7 +334,7 @@ def build_dataset(key: str) -> int:
                 cat("locSource"),
                 cat("dimSource"),
                 comments,
-                encode_geometry(coords),
+                coords,
             ]
         )
 
@@ -365,11 +375,7 @@ def build_dataset(key: str) -> int:
         "manholeCount": len(manhole_features),
     }
 
-    # Row layout documented for the app:
-    # 0 oid, 1 id, 2 subtype, 3 maintenance, 4 watershed, 5 material, 6 shape,
-    # 7 width, 8 height, 9 length, 10 year, 11 dateBuilt, 12 created,
-    # 13 modified, 14 upNode, 15 dnNode, 16 upNodeType, 17 dnNodeType,
-    # 18 locSource, 19 dimSource, 20 comments, 21 encoded geometry
+    # The order of the row values is documented in page.COLUMNS.
     payload = {
         "meta": meta,
         "dict": dicts,
@@ -377,55 +383,19 @@ def build_dataset(key: str) -> int:
         "headers": header_features,
         "manholes": manhole_features,
     }
-    data_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    # Keep the inline script safe if a comment happens to contain </script> or <!--.
-    data_json = data_json.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-    data_js = "const PIPE_DATA = " + data_json + ";\n"
-
-    DATA_JS_PATH.write_text(data_js, encoding="utf-8")
-    print(f"Wrote {DATA_JS_PATH.name} ({DATA_JS_PATH.stat().st_size / 1e6:.2f} MB)")
-
-    if not TEMPLATE_PATH.exists() or not all(path.exists() for path in APP_PARTS):
-        print("Template or app parts missing; data.js written, HTML not assembled.")
-        return 0
-
-    template = TEMPLATE_PATH.read_text(encoding="utf-8")
-    app_js = "\n\n".join(path.read_text(encoding="utf-8") for path in APP_PARTS)
-    APP_JS_PATH.write_text(app_js, encoding="utf-8")
-    print(f"Wrote {APP_JS_PATH.name} ({APP_JS_PATH.stat().st_size / 1e6:.2f} MB)")
-    if "/*__PIPE_DATA__*/" not in template:
-        raise ValueError("template.html is missing the /*__PIPE_DATA__*/ placeholder")
-    if "/*__APP_JS__*/" not in template:
-        raise ValueError("template.html is missing the /*__APP_JS__*/ placeholder")
-
-    # Replace title and subtitle in template
-    html = template.replace(
-        "<h1>Austin Private Drainage Pipes</h1>",
-        f"<h1>{cfg['title']}</h1>",
-    )
-    html = html.replace(
-        "<p>FloodPro layer 8 - interactive explorer</p>",
-        f"<p>{cfg['subtitle']}</p>",
-    )
-    # Replace the data source toggle link
-    html = html.replace(
-        'href="Austin_ArcGIS_Drainage_Pipes_Explorer.html" title="Switch to ArcGIS coverage">⇄ ArcGIS',
-        f'href="{cfg["other_output"]}" title="Switch to {cfg["other_title"]}">⇄ {cfg["other_label"]}',
-    )
-    html = html.replace("/*__PIPE_DATA__*/", data_js)
-    html = html.replace("/*__APP_JS__*/", app_js)
-    OUTPUT_PATH.write_text(html, encoding="utf-8")
-    print(f"Wrote {OUTPUT_PATH.name} ({OUTPUT_PATH.stat().st_size / 1e6:.2f} MB)")
+    write_page(payload, cfg)
     print(f"  {meta['count']:,} segments - {meta['totalLengthMiles']:,.2f} miles - {meta['yearMin']}-{meta['yearMax']}")
     return 0
 
 
 def main() -> int:
     key = sys.argv[1] if len(sys.argv) > 1 else "floodpro"
-    if key not in DATASETS:
-        print(f"Unknown dataset: {key}. Choose from: {', '.join(DATASETS)}")
+    if key != "all" and key not in DATASETS:
+        print(f"Unknown dataset: {key}. Choose from: {', '.join(DATASETS)}, all")
         return 1
-    return build_dataset(key)
+    for name in DATASETS if key == "all" else [key]:
+        build_dataset(name)
+    return 0
 
 
 if __name__ == "__main__":

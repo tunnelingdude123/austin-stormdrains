@@ -11,7 +11,7 @@ function setColorMode(value) {
   if (toolbar) toolbar.value = value;
   updateLegend();
   renderTable();
-  scheduleDraw();
+  redrawPipes();
 }
 
 function updateLegend() {
@@ -62,13 +62,13 @@ function updateDetail() {
   const card = $('#detailCard');
   if (!card) return;
 
-  if (!selected) {
+  if (selected < 0) {
     card.hidden = true;
     card.innerHTML = '';
     return;
   }
 
-  const feature = selected;
+  const feature = readFeature(selected);
   const size = fmtSize(feature);
   const yearText = feature.year == null ? 'Year unknown' : `Built ${feature.year}`;
   const comments = feature.comments
@@ -76,6 +76,7 @@ function updateDetail() {
     : '';
 
   card.hidden = false;
+  card.scrollTop = 0;
   card.innerHTML = `
     <div class="detail-head">
       <div>
@@ -100,6 +101,7 @@ function updateDetail() {
       <div><span>Material</span><b>${escapeHtml(feature.material)}</b></div>
       <div><span>Watershed</span><b>${escapeHtml(feature.watershed)}</b></div>
       <div><span>Maintenance</span><b>${escapeHtml(feature.maintenance)}</b></div>
+      ${feature.status ? `<div><span>Status</span><b>${escapeHtml(feature.status)}</b></div>` : ''}
       <div><span>Width / height</span><b>${feature.width == null && feature.height == null ? '—' : `${fmtInches(feature.width)} / ${fmtInches(feature.height)}`}</b></div>
       <div><span>Year built</span><b>${feature.year == null ? '—' : feature.year}</b></div>
       <div><span>Date built</span><b>${fmtDate(feature.dateBuilt)}</b></div>
@@ -123,7 +125,7 @@ function updateDetail() {
   const close = $('#detailClose');
   if (close) close.addEventListener('click', clearSelection);
   const zoom = $('#detailZoom');
-  if (zoom) zoom.addEventListener('click', () => fitFeature(feature));
+  if (zoom) zoom.addEventListener('click', () => fitSegment(feature.index));
   const copy = $('#detailCopy');
   if (copy) copy.addEventListener('click', () => copyText(String(feature.id), 'Drainage ID copied'));
 }
@@ -188,9 +190,11 @@ function exportCsv() {
       'MODIFIED_DATE', 'UP_NODE_ID', 'DN_NODE_ID', 'UP_NODE_TYPE', 'DN_NODE_TYPE',
       'LOCATION_SOURCE', 'DIMEN_SOURCE', 'COMMENTS', 'START_LON', 'START_LAT', 'END_LON', 'END_LAT',
     ];
+    if (DICT.status) headers.push('STATUS');
     const lines = [headers.join(',')];
 
-    for (const feature of filtered) {
+    for (const i of filtered) {
+      const feature = readFeature(i);
       const row = [
         feature.oid,
         feature.id,
@@ -218,6 +222,7 @@ function exportCsv() {
         feature.endLon.toFixed(6),
         feature.endLat.toFixed(6),
       ];
+      if (DICT.status) row.push(feature.status);
       lines.push(row.map(csvEscape).join(','));
     }
 
@@ -227,7 +232,7 @@ function exportCsv() {
     const now = new Date();
     const pad = (value) => String(value).padStart(2, '0');
     link.href = url;
-    link.download = `austin_private_pipes_filtered_${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}.csv`;
+    link.download = `${META.exportName}_filtered_${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}.csv`;
     document.body.appendChild(link);
     link.click();
     link.remove();

@@ -15,6 +15,10 @@ function setHeaderStats() {
   if (aboutCount) aboutCount.textContent = fmtInt(META.count);
   const aboutMiles = $('#aboutMiles');
   if (aboutMiles) aboutMiles.textContent = fmtNum(META.totalLengthMiles, 2);
+  const aboutYears = $('#aboutYears');
+  if (aboutYears) aboutYears.textContent = `${META.yearMin}–${META.yearMax}`;
+  const aboutUnknown = $('#aboutUnknown');
+  if (aboutUnknown) aboutUnknown.textContent = fmtInt(COL.year.filter(Number.isNaN).length);
   const aboutPulled = $('#aboutPulled');
   if (aboutPulled) aboutPulled.textContent = META.pulledAtLocal || '—';
 }
@@ -41,8 +45,7 @@ function scrollTableTop() {
 
 function resetFilters() {
   resetStateValues();
-  selected = null;
-  syncSelectionMarker();
+  selected = -1;
   syncUI();
   applyFilters();
   toast('Filters reset');
@@ -79,7 +82,7 @@ function wireDateRange(fromId, toId, fromKey, toKey) {
     }
     state[fromKey] = start;
     state[toKey] = end;
-    scheduleApply(140);
+    scheduleApply();
   };
 
   from.addEventListener('change', handler);
@@ -135,7 +138,7 @@ function wireStaticEvents() {
   if (search) {
     search.addEventListener('input', () => {
       state.search = search.value;
-      scheduleApply(180);
+      scheduleApply(120);
     });
   }
 
@@ -143,28 +146,28 @@ function wireStaticEvents() {
   if (yearUnknown) {
     yearUnknown.addEventListener('change', () => {
       state.yearUnknown = yearUnknown.checked;
-      scheduleApply(100);
+      scheduleApply();
     });
   }
   const widthUnknown = $('#widthUnknown');
   if (widthUnknown) {
     widthUnknown.addEventListener('change', () => {
       state.widthUnknown = widthUnknown.checked;
-      scheduleApply(100);
+      scheduleApply();
     });
   }
   const heightUnknown = $('#heightUnknown');
   if (heightUnknown) {
     heightUnknown.addEventListener('change', () => {
       state.heightUnknown = heightUnknown.checked;
-      scheduleApply(100);
+      scheduleApply();
     });
   }
   const commentsOnly = $('#commentsOnly');
   if (commentsOnly) {
     commentsOnly.addEventListener('change', () => {
       state.commentsOnly = commentsOnly.checked;
-      scheduleApply(100);
+      scheduleApply();
     });
   }
 
@@ -233,6 +236,12 @@ function wireStaticEvents() {
   });
 
   $all('th[data-sort]').forEach((th) => {
+    th.tabIndex = 0;
+    th.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      th.click();
+    });
     th.addEventListener('click', () => {
       const key = th.dataset.sort;
       if (state.sortKey === key) {
@@ -255,10 +264,9 @@ function wireStaticEvents() {
         resetFilters();
         return;
       }
-      const row = event.target.closest('tr[data-id]');
+      const row = event.target.closest('tr[data-index]');
       if (!row) return;
-      const feature = BY_ID.get(Number(row.dataset.id));
-      if (feature) selectFeature(feature, { zoom: true, fromTable: true });
+      selectSegment(Number(row.dataset.index), { zoom: true, fromTable: true });
     });
   }
 
@@ -342,7 +350,7 @@ function wireStaticEvents() {
       closeSidebar();
       return;
     }
-    if (state.selectedId != null) clearSelection();
+    if (selected >= 0) clearSelection();
   });
 }
 
@@ -353,39 +361,18 @@ function hideLoading() {
   setTimeout(() => loading.remove(), 400);
 }
 
-function showFatalError(error) {
-  console.error(error);
-  const loading = $('#loading');
-  if (!loading) return;
-  loading.innerHTML = `
-    <div class="loading-error">
-      <b>Could not build the explorer.</b>
-      <p>${escapeHtml(error && error.message ? error.message : String(error))}</p>
-      <p class="muted">Open the browser console for details.</p>
-    </div>
-  `;
+function start() {
+  $('#statusSection').hidden = !DICT.status;
+  buildGeometry();
+  setHeaderStats();
+  buildStaticSelects();
+  buildFilterUI();
+  syncUI();
+  wireStaticEvents();
+  initMap();
+  applyFilters();
+  restoreLink();
+  hideLoading();
 }
 
-function init() {
-  try {
-    if (typeof PIPE_DATA === 'undefined') throw new Error('Embedded pipe data was not found.');
-    setHeaderStats();
-    buildFeatures();
-    buildStaticSelects();
-    buildFilterUI();
-    syncUI();
-    wireStaticEvents();
-    initMap();
-    applyFilters();
-    // Give the map one layout pass to settle before revealing the page.
-    setTimeout(hideLoading, 260);
-  } catch (error) {
-    showFatalError(error);
-  }
-}
-
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', init);
-} else {
-  init();
-}
+start();

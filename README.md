@@ -15,6 +15,34 @@ The public viewer is a Geocortex wrapper around an ArcGIS REST service. No login
 | `pull_floodpro_private_pipes.py` | Reusable downloader / exporter |
 | `_raw_features.json.gz` | Cached raw download (used by `--use-cache`) |
 
+## Interactive maps
+
+| Page | Shows |
+|---|---|
+| `index.html`, `Austin_FloodPro_Drainage_Pipes_Explorer.html` | FloodPro public and private pipes, headers and manholes (the two files are the same page) |
+| `Austin_ArcGIS_Drainage_Pipes_Explorer.html` | The ArcGIS-hosted drainage pipe layer |
+| `Austin_Private_Drainage_Pipes_Explorer.html` | FloodPro private pipes only |
+
+Each page is a single file with its data inside, so it can be opened straight from disk. Only the background map needs an internet connection. A current version of Chrome, Edge, Firefox or Safari (16.4 or later) is required.
+
+The page address follows the map (`#zoom/latitude/longitude/drainage-id`), so a copied link opens the same place and segment.
+
+### Rebuild the maps
+
+```text
+python build/build_explorer.py all
+```
+
+`floodpro`, `arcgis` or `private` instead of `all` builds one map. Python 3.9+ is enough; on Windows also run `python -m pip install tzdata`. The generated HTML files should not be edited by hand:
+
+| File | Role |
+|---|---|
+| `build/build_explorer.py` | Reads the CSV files and line geometry |
+| `build/page.py` | Compresses the data and fills the page template |
+| `build/template.html` | Page layout and styles |
+| `build/app-*.js` | Map, filters, table and details |
+| `build/vendor/` | Leaflet 1.9.4 |
+
 ## Snapshot
 
 - **59,259** private drainage pipe segments
@@ -50,7 +78,6 @@ The service caps each response at **2,000** features, so the script pages with `
 ## Refresh the data
 
 ```powershell
-cd "C:\Users\Tim S\Downloads\the\floodpro_private_pipes"
 python pull_floodpro_private_pipes.py
 ```
 
