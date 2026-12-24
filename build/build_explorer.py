@@ -45,6 +45,7 @@ CAT_FIELDS = {
     "dnNodeType": "DN_NODE_TYPE",
     "locSource": "LOCATION_SOURCE",
     "dimSource": "DIMEN_SOURCE",
+    "status": "STATUS",
 }
 
 # Dataset configurations
@@ -57,7 +58,7 @@ DATASETS = {
         "manholes_geojson": ROOT / "Austin_FloodPro_Manholes.geojson",
         "output": ROOT / "Austin_FloodPro_Drainage_Pipes_Explorer.html",
         "title": "Austin FloodPro Drainage Pipes",
-        "subtitle": "FloodPro layers 5-8 - interactive explorer",
+        "subtitle": "Storm drains, channels and ditches in service",
         "source_page": "https://maps.austintexas.gov/floodpro/",
         "source_label": "FloodPro",
         "source_url": "https://maps.austintexas.gov/arcgis/rest/services/FloodPro/Stormdrain_Infrastructure/MapServer",
@@ -72,7 +73,7 @@ DATASETS = {
         "meta": ROOT / "metadata_arcgis.json",
         "output": ROOT / "Austin_ArcGIS_Drainage_Pipes_Explorer.html",
         "title": "Austin ArcGIS Drainage Pipes",
-        "subtitle": "ArcGIS-hosted FeatureServer - interactive explorer",
+        "subtitle": "Full City inventory, including removed and unbuilt lines",
         "source_page": "https://www.arcgis.com/home/item.html?id=c75669e7185b4a7593fb397b67cbaa43",
         "source_label": "ArcGIS",
         "source_url": "https://services.arcgis.com/0L95CJ0VTaxqcmED/arcgis/rest/services/UTILITIESCOMMUNICATION_DrainagePipe/FeatureServer/0",
@@ -142,6 +143,20 @@ def date_part(value: str | None) -> str | None:
     return text[:10] if text else None
 
 
+def channel_size(row: dict[str, str]) -> str | None:
+    """Describe an open channel, whose size is not a pipe width and height."""
+    parts = [
+        f"{label} {value} in"
+        for label, value in (
+            ("bottom", number(row.get("BOTTOM_WIDTH_in"), zero_is_null=True)),
+            ("top", number(row.get("TOP_WIDTH_in"), zero_is_null=True)),
+            ("depth", number(row.get("DEPTH_in"), zero_is_null=True)),
+        )
+        if value is not None
+    ]
+    return ", ".join(parts).capitalize() or None
+
+
 def build_dictionary(rows: list[dict[str, str]], column: str, *, alphabetical: bool = False) -> tuple[list[str], dict[str, int]]:
     counts = Counter()
     for row in rows:
@@ -197,19 +212,20 @@ def build_dataset(key: str) -> int:
         manhole_features = manholes_geojson.get("features", [])
         print(f"  {len(manhole_features):,} manhole points")
 
-    geom_by_oid: dict[int, list[list[float]]] = {}
+    # OBJECTID repeats across City layers, so geometry is matched on DRAINAGE_ID.
+    geom_by_id: dict[int, list[list[float]]] = {}
     for feature in features:
-        oid = int(feature["properties"]["OBJECTID"])
+        drainage_id = int(feature["properties"]["DRAINAGE_ID"])
         geometry = feature.get("geometry") or {}
         if geometry.get("type") != "LineString":
-            raise ValueError(f"OBJECTID {oid}: unexpected geometry {geometry.get('type')!r}")
+            raise ValueError(f"DRAINAGE_ID {drainage_id}: unexpected geometry {geometry.get('type')!r}")
         coords = geometry.get("coordinates") or []
         if len(coords) < 2:
-            raise ValueError(f"OBJECTID {oid}: LineString has fewer than 2 points")
-        geom_by_oid[oid] = coords
+            raise ValueError(f"DRAINAGE_ID {drainage_id}: LineString has fewer than 2 points")
+        geom_by_id[drainage_id] = coords
 
-    if len(geom_by_oid) != len(features):
-        raise ValueError("Duplicate OBJECTID values in GeoJSON")
+    if len(geom_by_id) != len(features):
+        raise ValueError("Duplicate DRAINAGE_ID values in GeoJSON")
 
     dicts: dict[str, list[str]] = {}
     indexes: dict[str, dict[str, int]] = {}
@@ -243,7 +259,7 @@ def build_dataset(key: str) -> int:
 
     for row in rows:
         oid = int(row["OBJECTID"])
-        coords = geom_by_oid.get(oid)
+        coords = geom_by_id.get(int(row["DRAINAGE_ID"]))
         if coords is None:
             missing_geometry += 1
             continue
@@ -257,10 +273,6 @@ def build_dataset(key: str) -> int:
         width = number(row.get("WIDTH_in"), zero_is_null=True)
         height = number(row.get("HEIGHT_in"), zero_is_null=True)
         length = number(row.get("SHAPE_LEN_ft"))
-        if length is None:
-            length = number(row.get("Shape__Length"))
-        if length is None:
-            length = number(row.get("SHAPE.LEN"))
         year = number(row.get("YEAR_BUILT"))
         built = date_part(row.get("DATE_BUILT"))
         created = clean(row.get("CREATED_DATE")) or None
@@ -325,6 +337,8 @@ def build_dataset(key: str) -> int:
                 cat("dimSource"),
                 comments,
                 encode_geometry(coords),
+                cat("status"),
+                channel_size(row),
             ]
         )
 
@@ -369,7 +383,8 @@ def build_dataset(key: str) -> int:
     # 0 oid, 1 id, 2 subtype, 3 maintenance, 4 watershed, 5 material, 6 shape,
     # 7 width, 8 height, 9 length, 10 year, 11 dateBuilt, 12 created,
     # 13 modified, 14 upNode, 15 dnNode, 16 upNodeType, 17 dnNodeType,
-    # 18 locSource, 19 dimSource, 20 comments, 21 encoded geometry
+    # 18 locSource, 19 dimSource, 20 comments, 21 encoded geometry, 22 status,
+    # 23 channel size (text, open channels only)
     payload = {
         "meta": meta,
         "dict": dicts,

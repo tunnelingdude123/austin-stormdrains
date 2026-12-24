@@ -1,0 +1,24 @@
+{
+  "pulled_at_utc": "2026-12-24 20:12:30 UTC",
+  "pulled_at_local": "2026-12-24 02:12:30 PM CST",
+  "layers": [
+    {
+      "name": "Open Channel",
+      "url": "https://services.arcgis.com/0L95CJ0VTaxqcmED/arcgis/rest/services/UTILITIESCOMMUNICATION_OpenChannel/FeatureServer/0",
+      "count": 21937,
+      "cache": "_raw_open_channels.json.gz"
+    },
+    {
+      "name": "Bar Ditch",
+      "url": "https://services.arcgis.com/0L95CJ0VTaxqcmED/arcgis/rest/services/UTILITIESCOMMUNICATION_BarDitch/FeatureServer/0",
+      "count": 387,
+      "cache": "_raw_bar_ditches.json.gz"
+    },
+    {
+      "name": "Linear Drain",
+      "url": "https://services.arcgis.com/0L95CJ0VTaxqcmED/arcgis/rest/services/UTILITIESCOMMUNICATION_LinearDrain/FeatureServer/0",
+      "count": 2773,
+      "cache": "_raw_linear_drains.json.gz"
+    }
+  ]
+}

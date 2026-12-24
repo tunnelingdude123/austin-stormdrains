@@ -1,25 +1,25 @@
 {
   "source_page": "https://maps.austintexas.gov/floodpro/",
   "service_url": "https://maps.austintexas.gov/arcgis/rest/services/FloodPro/Stormdrain_Infrastructure/MapServer",
-  "layers": [
-    7,
-    8
-  ],
-  "layer_names": {
-    "7": "Drainage Pipe (public)",
-    "8": "Private Drainage Pipe"
+  "open_drainage_source": "metadata_open_drainage.json",
+  "feature_count": 173623,
+  "by_type": {
+    "Storm Drain": 118770,
+    "Lateral": 19752,
+    "Open Channel": 17879,
+    "Culvert": 14541,
+    "Linear Drain": 2461,
+    "Bar Ditch": 220
   },
-  "feature_count": 152998,
-  "public_count": 93739,
-  "private_count": 59259,
-  "pulled_at_utc": "2026-11-03 14:51:29 UTC",
-  "pulled_at_local": "2026-11-03 08:51:29 AM CST",
+  "by_status": {
+    "Active": 173623
+  },
+  "pulled_at_utc": "2026-12-24 20:11:15 UTC",
+  "pulled_at_local": "2026-12-24 02:11:15 PM CST",
+  "prepared_at_local": "2026-12-24 02:13:41 PM CST",
   "coordinate_system": "WGS84 / EPSG:4326",
-  "total_shape_length_ft": 11242503.64,
-  "total_shape_length_miles": 2129.26,
-  "year_built_range": "1904\u20132025",
-  "width_range": "2\u2013480\"",
-  "height_range": "2\u2013480\"",
+  "total_shape_length_ft": 13858891.94,
+  "total_shape_length_miles": 2624.79,
   "outputs": {
     "csv": "Austin_FloodPro_Drainage_Pipes.csv",
     "geojson": "Austin_FloodPro_Drainage_Pipes.geojson"

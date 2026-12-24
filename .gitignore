@@ -1,0 +1,7 @@
+__pycache__/
+
+# Large intermediate files. prepare_map_data.py and
+# pull_floodpro_public_pipes.py write them again from the _raw_*.json.gz files.
+Austin_ArcGIS_Drainage_Pipes.geojson
+Austin_FloodPro_Drainage_Pipes.geojson
+Austin_Public_Drainage_Pipes.geojson
